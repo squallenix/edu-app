@@ -83,7 +83,9 @@ test.describe.serial("EduAssist Browser E2E Journeys", () => {
     await page.getByRole("button", { name: "Create Account" }).click();
 
     await expect(page).toHaveURL(/\/teacher\/dashboard/, { timeout: 15_000 });
-    await expect(page.getByText("Welcome back, E2E Teacher!")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Welcome back, E2E Teacher!" })
+    ).toBeVisible();
 
     await page.getByRole("link", { name: "Create Exam" }).click();
     await expect(page).toHaveURL(/\/teacher\/exam\/create/);
@@ -116,7 +118,7 @@ test.describe.serial("EduAssist Browser E2E Journeys", () => {
     await page.getByRole("button", { name: "Save Exam" }).click();
 
     await expect(page).toHaveURL(/\/teacher\/dashboard/, { timeout: 15_000 });
-    await expect(page.getByText(EXAM_TITLE)).toBeVisible();
+    await expect(page.getByRole("heading", { name: EXAM_TITLE })).toBeVisible();
     await expect(page.getByText("Draft")).toBeVisible();
 
     await page.getByRole("button", { name: "Publish" }).first().click();
@@ -185,8 +187,11 @@ test.describe.serial("EduAssist Browser E2E Journeys", () => {
 
       // 4. Student takes exam, reloads mid-exam, submits, views Answer Review
       await studentPage.goto("/student/dashboard");
-      await expect(studentPage.getByText(EXAM_TITLE)).toBeVisible();
-      await studentPage.getByRole("button", { name: new RegExp(EXAM_TITLE) }).click();
+      const examCardButton = studentPage.getByRole("button", {
+        name: new RegExp(EXAM_TITLE),
+      });
+      await expect(examCardButton).toBeVisible();
+      await examCardButton.click();
 
       await expect(studentPage).toHaveURL(/\/student\/exam\/details\//);
       const detailsUrl = studentPage.url();
@@ -255,7 +260,9 @@ test.describe.serial("EduAssist Browser E2E Journeys", () => {
         .fill("https://example.com/e2e-guide.pdf");
       await adminPage.getByRole("button", { name: "Save" }).click();
 
-      await expect(adminPage.getByText(MATERIAL_TITLE)).toBeVisible();
+      await expect(
+        adminPage.getByRole("heading", { name: MATERIAL_TITLE })
+      ).toBeVisible();
     } finally {
       await adminCtx.close();
     }
@@ -272,7 +279,9 @@ test.describe.serial("EduAssist Browser E2E Journeys", () => {
       });
 
       await stuPage.goto("/student/studyMaterial");
-      await expect(stuPage.getByText(MATERIAL_TITLE)).toBeVisible();
+      await expect(
+        stuPage.getByRole("heading", { name: MATERIAL_TITLE })
+      ).toBeVisible();
     } finally {
       await stuCtx.close();
     }

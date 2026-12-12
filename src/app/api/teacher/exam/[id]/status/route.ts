@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
 import { ExamStatus } from "@/generated/prisma/enums";
-import { authOptions } from "@/lib/auth";
+import { requireTeacher } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
 
 export async function PATCH(
@@ -10,34 +9,14 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+    const auth = await requireTeacher();
+    if (auth.error) {
+      return auth.error;
     }
 
-    if (session.user.role !== "teacher") {
-      return NextResponse.json(
-        { error: "Forbidden" },
-        { status: 403 }
-      );
-    }
-
-    const teacher = await prisma.teacher.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!teacher) {
-      return NextResponse.json(
-        { error: "Teacher not found" },
-        { status: 404 }
-      );
-    }
-
+    const { teacher } = auth;
     const { id } = await params;
+
     const exam = await prisma.exam.findUnique({
       where: { id },
     });

@@ -1,35 +1,20 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
 import { ExamStatus } from "@/generated/prisma/enums";
+import { requireStudent } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
 
 export async function POST(
-  req: Request,
+  _req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+    const auth = await requireStudent();
+    if (auth.error) {
+      return auth.error;
     }
 
-    const student = await prisma.student.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!student) {
-      return NextResponse.json(
-        { error: "Student not found" },
-        { status: 404 }
-      );
-    }
-
+    const { student } = auth;
     const { id: examId } = await params;
 
     const exam = await prisma.exam.findUnique({
@@ -50,12 +35,20 @@ export async function POST(
       );
     }
 
-    const existing = await prisma.enrolledExam.findFirst({
-      where: { studentId: student.id, examId },
+    const existing = await prisma.enrolledExam.findUnique({
+      where: {
+        studentId_examId: {
+          studentId: student.id,
+          examId,
+        },
+      },
     });
 
     if (existing) {
-      return NextResponse.json({ success: true, message: "Request already exists" });
+      return NextResponse.json({
+        success: true,
+        message: "Request already exists",
+      });
     }
 
     await prisma.enrolledExam.create({

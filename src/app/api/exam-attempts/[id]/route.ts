@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
+import { requireStudent } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
 
 function getGrade(score: number) {
@@ -13,47 +12,66 @@ function getGrade(score: number) {
   return "F";
 }
 
+function parseSavedAnswers(
+  raw: unknown
+): Record<string, string> | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+
+  const normalized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "string") {
+      normalized[key] = value;
+    }
+  }
+  return normalized;
+}
+
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-      return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
-      );
+    const auth = await requireStudent();
+    if (auth.error) {
+      return auth.error;
     }
 
-    const student = await prisma.student.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!student) {
-      return NextResponse.json(
-        { error: "Student not found" },
-        { status: 404 }
-      );
-    }
-
+    const { student } = auth;
     const { id } = await params;
 
     const attempt = await prisma.enrolledExam.findUnique({
       where: { id },
-      include: {
+      select: {
+        id: true,
+        studentId: true,
+        status: true,
+        score: true,
+        correctCount: true,
+        answers: true,
         exam: {
-          include: {
+          select: {
+            title: true,
             questions: {
               orderBy: { order: "asc" },
+              select: {
+                id: true,
+                order: true,
+                content: true,
+                answer: true,
+              },
             },
           },
         },
       },
     });
 
-    if (!attempt || attempt.studentId !== student.id) {
+    if (
+      !attempt ||
+      attempt.studentId !== student.id ||
+      attempt.status !== "completed"
+    ) {
       return NextResponse.json(
         { error: "Result not found" },
         { status: 404 }
@@ -62,9 +80,26 @@ export async function GET(
 
     const percentage = Math.round(attempt.score ?? 0);
     const totalQuestions = attempt.exam.questions.length;
-    const correctAnswers = Math.round(
-      (percentage / 100) * totalQuestions
-    );
+    const correctAnswers =
+      attempt.correctCount ??
+      Math.round((percentage / 100) * totalQuestions);
+
+    const savedAnswers = parseSavedAnswers(attempt.answers);
+    const questions = savedAnswers
+      ? attempt.exam.questions.map((q) => {
+          const userAnswer = savedAnswers[String(q.order)] ?? null;
+          const correctAnswer = q.answer ?? "";
+          return {
+            id: q.id,
+            question: q.content,
+            userAnswer,
+            correctAnswer,
+            isCorrect: Boolean(
+              correctAnswer && userAnswer === correctAnswer
+            ),
+          };
+        })
+      : [];
 
     return NextResponse.json({
       data: {
@@ -75,7 +110,7 @@ export async function GET(
         passed: percentage >= 60,
         totalQuestions,
         correctAnswers,
-        questions: [],
+        questions,
       },
     });
   } catch (error) {

@@ -1,46 +1,77 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
+import { requireTeacher } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
+import { examAccessActionSchema } from "@/validation/exam.validation";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requireTeacher();
+    if (auth.error) {
+      return auth.error;
     }
 
-    if (session.user.role !== "teacher") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const { teacher } = auth;
+    const body = await req.json().catch(() => null);
+    const parsed = examAccessActionSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Valid studentId is required",
+        },
+        { status: 400 }
+      );
     }
 
-    const body = await req.json();
-    const studentId = body.studentId as string;
+    const { studentId } = parsed.data;
     const { id: examId } = await params;
-
-    const teacher = await prisma.teacher.findUnique({ where: { email: session.user.email } });
-    if (!teacher) return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
 
     const exam = await prisma.exam.findUnique({ where: { id: examId } });
     if (!exam || exam.createdById !== teacher.id) {
-      return NextResponse.json({ error: "Exam not found or not owned" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Exam not found or not owned" },
+        { status: 404 }
+      );
     }
 
-    const enrollment = await prisma.enrolledExam.findFirst({ where: { examId, studentId } });
+    const enrollment = await prisma.enrolledExam.findUnique({
+      where: {
+        studentId_examId: {
+          studentId,
+          examId,
+        },
+      },
+    });
+
     if (!enrollment) {
-      return NextResponse.json({ error: "Enrollment not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Enrollment not found" },
+        { status: 404 }
+      );
     }
 
-    await prisma.enrolledExam.update({ where: { id: enrollment.id }, data: { status: "rejected" } });
+    if (enrollment.status === "completed") {
+      return NextResponse.json(
+        { error: "Cannot change status of a completed exam" },
+        { status: 409 }
+      );
+    }
+
+    await prisma.enrolledExam.update({
+      where: { id: enrollment.id },
+      data: { status: "rejected" },
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Reject error:", error);
-    return NextResponse.json({ error: "Failed to reject" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to reject" },
+      { status: 500 }
+    );
   }
 }

@@ -1,5 +1,20 @@
-import StudyMaterials from "@/app/components/studyMaterials/studyMaterials";
+import { getServerSession } from "next-auth";
+import { redirect } from "next/navigation";
 
-export default function MaterialsPage() {
-  return <StudyMaterials />;
+import StudyMaterials from "@/components/study-materials/study-materials";
+import { authOptions } from "@/lib/auth";
+import { getStudyMaterialsList } from "@/lib/dashboard-queries";
+
+export const dynamic = "force-dynamic";
+
+export default async function MaterialsPage() {
+  const session = await getServerSession(authOptions);
+
+  if (!session?.user?.email) {
+    redirect("/login");
+  }
+
+  const materials = await getStudyMaterialsList();
+
+  return <StudyMaterials initialMaterials={materials} />;
 }

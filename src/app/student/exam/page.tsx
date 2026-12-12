@@ -13,6 +13,8 @@ import {
   ChevronLeft,
 } from "lucide-react";
 
+import { apiDataFetcher } from "@/lib/fetcher";
+
 interface Exam {
   _id: string;
   title: string;
@@ -27,32 +29,18 @@ interface Exam {
   requestPending?: boolean;
 }
 
-const fetcher = async (url: string) => {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error("Failed to load exams");
-  }
-
-  const data = await response.json();
-
-  return data.data || data;
-};
-
 export default function ExamSearchPage() {
   const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [requestingIds, setRequestingIds] = useState<
-    string[]
-  >([]);
+  const [requestingIds, setRequestingIds] = useState<string[]>([]);
 
   const {
     data: exams = [],
     error,
     isLoading,
     mutate,
-  } = useSWR<Exam[]>("/api/exams", fetcher);
+  } = useSWR<Exam[]>("/api/exams", apiDataFetcher);
 
   const filteredExams = exams.filter(
     (exam) =>

@@ -1,115 +1,84 @@
 import { NextResponse } from "next/server";
 import bcrypt from "bcrypt";
-import { prisma } from "@/lib/prisma";
 
-type Role = "student" | "teacher" | "admin";
+import { SYSTEM_TEACHER_EMAIL } from "@/lib/constants";
+import { prisma } from "@/lib/prisma";
+import { signupSchema } from "@/validation/auth.validation";
 
 export async function POST(request: Request) {
   try {
-    const { email, fullName, password, role } =
-      await request.json();
-
-    if (
-      !email ||
-      !fullName ||
-      !password ||
-      !role
-    ) {
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
       return NextResponse.json(
-        { error: "Missing required fields" },
+        { error: "Invalid request body" },
         { status: 400 }
       );
     }
 
-    if (
-      role !== "student" &&
-      role !== "teacher" &&
-      role !== "admin"
-    ) {
+    if ((body as Record<string, unknown>).role === "admin") {
       return NextResponse.json(
-        { error: "Invalid role" },
+        { error: "Admin accounts cannot be self-registered" },
+        { status: 403 }
+      );
+    }
+
+    const parsed = signupSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid signup data" },
         { status: 400 }
       );
     }
 
-    let existingUser = null;
+    const { email, fullName: name, password, role } = parsed.data;
 
-    switch (role as Role) {
-      case "student":
-        existingUser =
-          await prisma.student.findUnique({
-            where: { email },
-          });
-        break;
-
-      case "teacher":
-        existingUser =
-          await prisma.teacher.findUnique({
-            where: { email },
-          });
-        break;
-
-      case "admin":
-        existingUser =
-          await prisma.admin.findUnique({
-            where: { email },
-          });
-        break;
+    if (email === SYSTEM_TEACHER_EMAIL) {
+      return NextResponse.json(
+        { error: "Reserved email address" },
+        { status: 400 }
+      );
     }
 
-    if (existingUser) {
+    const [existingStudent, existingTeacher, existingAdmin] =
+      await Promise.all([
+        prisma.student.findUnique({ where: { email } }),
+        prisma.teacher.findUnique({ where: { email } }),
+        prisma.admin.findUnique({ where: { email } }),
+      ]);
+
+    if (existingStudent || existingTeacher || existingAdmin) {
       return NextResponse.json(
         { error: "User already exists" },
-        { status: 400 }
+        { status: 409 }
       );
     }
 
-    const hashedPassword = await bcrypt.hash(
-      password,
-      10
-    );
+    const hashedPassword = await bcrypt.hash(password, 12);
 
-    let user;
-
-    switch (role as Role) {
-      case "student":
-        user = await prisma.student.create({
-          data: {
-            email,
-            name: fullName,
-            password: hashedPassword,
-          },
-        });
-        break;
-
-      case "teacher":
-        user = await prisma.teacher.create({
-          data: {
-            email,
-            name: fullName,
-            password: hashedPassword,
-          },
-        });
-        break;
-
-      case "admin":
-        user = await prisma.admin.create({
-          data: {
-            email,
-            name: fullName,
-            password: hashedPassword,
-          },
-        });
-        break;
-    }
+    const user =
+      role === "student"
+        ? await prisma.student.create({
+            data: {
+              email,
+              name,
+              password: hashedPassword,
+            },
+          })
+        : await prisma.teacher.create({
+            data: {
+              email,
+              name,
+              password: hashedPassword,
+            },
+          });
 
     return NextResponse.json(
       {
         message: "User created successfully",
         user: {
-          id: user!.id,
-          email: user!.email,
-          name: user!.name,
+          id: user.id,
+          email: user.email,
+          name: user.name,
           role,
         },
       },

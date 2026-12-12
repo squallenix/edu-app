@@ -10,6 +10,5 @@ export interface ExamData {
   duration: number;
   availableDate: string;
   availableTime: string;
-  pointsPerQuestion: number;
   questions: Question[];
 }

@@ -15,6 +15,8 @@ import {
   CheckCircle,
 } from "lucide-react";
 
+import { apiDataFetcher } from "@/lib/fetcher";
+
 interface Question {
   id: number;
   question: string;
@@ -27,19 +29,10 @@ interface Exam {
   duration: number; // minutes
   availableAt: string;
   canTake: boolean;
+  alreadyCompleted?: boolean;
+  completedAttemptId?: string | null;
   questions: Question[];
 }
-
-const fetcher = async (url: string) => {
-  const res = await fetch(url);
-
-  if (!res.ok) {
-    throw new Error("Failed to fetch exam");
-  }
-
-  const data = await res.json();
-  return data.data || data;
-};
 
 export default function ExamTakingPage() {
   const router = useRouter();
@@ -49,24 +42,20 @@ export default function ExamTakingPage() {
 
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [showSubmitConfirm, setShowSubmitConfirm] =
-    useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+
+  const answersRef = useRef<Record<number, string>>({});
   const submittedRef = useRef(false);
-  const timerInitializedRef = useRef(false);
 
   const { data: exam, error, isLoading } = useSWR<Exam>(
     examId ? `/api/exams/${examId}` : null,
-    fetcher,
+    apiDataFetcher,
     {
-      onSuccess: (data) => {
-        if (timerInitializedRef.current) {
-          return;
-        }
-
-        timerInitializedRef.current = true;
-        setTimeLeft(data.duration * 60);
-      },
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
     }
   );
 
@@ -76,71 +65,88 @@ export default function ExamTakingPage() {
     }
 
     submittedRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError("");
     setShowSubmitConfirm(false);
 
     try {
-      const res = await fetch(
-        `/api/exams/${examId}/submit`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            answers,
-          }),
-        }
-      );
+      const res = await fetch(`/api/exams/${examId}/submit`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          answers: answersRef.current,
+        }),
+      });
 
-      const result = await res.json();
+      const result = await res.json().catch(() => null);
 
       if (!res.ok) {
-        throw new Error(
-          result.error || "Failed to submit exam"
-        );
+        throw new Error(result?.error || "Failed to submit exam");
       }
 
-      router.push(
-        `/student/exam/result/${result.attemptId}`
-      );
+      router.push(`/student/exam/result/${result.attemptId}`);
     } catch (err) {
       submittedRef.current = false;
+      setIsSubmitting(false);
+      setSubmitError(
+        err instanceof Error ? err.message : "Failed to submit exam"
+      );
       console.error(err);
     }
-  }, [answers, examId, router]);
+  }, [examId, router]);
+
+  const canRunTimer = Boolean(
+    exam?.canTake &&
+      !exam.alreadyCompleted &&
+      exam.questions.length > 0 &&
+      exam.duration > 0
+  );
+
+  const totalSeconds = exam ? exam.duration * 60 : 0;
+  const timeLeft = Math.max(0, totalSeconds - elapsedSeconds);
 
   useEffect(() => {
-    if (!timeLeft) return;
+    if (!canRunTimer) {
+      return;
+    }
 
+    const startedAt = Date.now();
     const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          handleSubmit();
-          return 0;
-        }
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      setElapsedSeconds(elapsed);
 
-        return prev - 1;
-      });
+      if (elapsed >= totalSeconds) {
+        clearInterval(timer);
+      }
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [handleSubmit, timeLeft]);
+  }, [canRunTimer, totalSeconds]);
+
+  useEffect(() => {
+    if (canRunTimer && timeLeft === 0) {
+      void handleSubmit();
+    }
+  }, [canRunTimer, timeLeft, handleSubmit]);
 
   const handleAnswerSelect = (answer: string) => {
-    if (!exam) return;
+    if (!exam || exam.questions.length === 0) return;
 
-    setAnswers({
+    const questionId = exam.questions[currentQuestion].id;
+    const nextAnswers = {
       ...answers,
-      [exam.questions[currentQuestion].id]: answer,
-    });
+      [questionId]: answer,
+    };
+
+    answersRef.current = nextAnswers;
+    setAnswers(nextAnswers);
   };
 
   if (isLoading) {
     return (
-      <div className="flex justify-center py-12">
-        Loading exam...
-      </div>
+      <div className="flex justify-center py-12">Loading exam...</div>
     );
   }
 
@@ -152,18 +158,46 @@ export default function ExamTakingPage() {
     );
   }
 
+  if (exam.alreadyCompleted) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 py-12 text-center">
+        <p className="text-lg font-medium">
+          You have already submitted this exam.
+        </p>
+        {exam.completedAttemptId && (
+          <button
+            type="button"
+            onClick={() =>
+              router.push(`/student/exam/result/${exam.completedAttemptId}`)
+            }
+            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg"
+          >
+            View Result
+          </button>
+        )}
+      </div>
+    );
+  }
+
   if (!exam.canTake) {
     const availableAt = new Date(exam.availableAt);
 
     return (
       <div className="flex justify-center py-12 text-amber-700">
-        This exam opens on{" "}
-        {availableAt.toLocaleDateString()} at{" "}
+        This exam opens on {availableAt.toLocaleDateString()} at{" "}
         {availableAt.toLocaleTimeString([], {
           hour: "2-digit",
           minute: "2-digit",
         })}
         .
+      </div>
+    );
+  }
+
+  if (exam.questions.length === 0) {
+    return (
+      <div className="flex justify-center py-12 text-muted-foreground">
+        This exam has no questions yet.
       </div>
     );
   }
@@ -178,6 +212,23 @@ export default function ExamTakingPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
       <div className="max-w-4xl mx-auto py-4">
+        {submitError && (
+          <div
+            role="alert"
+            className="mb-4 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            <span>{submitError}</span>
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={isSubmitting}
+              className="ml-4 font-medium underline"
+            >
+              Retry Submit
+            </button>
+          </div>
+        )}
+
         {/* Header */}
         <div className="bg-card rounded-xl shadow-sm p-4 mb-4 border border-border">
           <div className="flex items-center justify-between">
@@ -185,8 +236,7 @@ export default function ExamTakingPage() {
               <h2>{exam.title}</h2>
 
               <p className="text-sm text-muted-foreground">
-                Question {currentQuestion + 1} of{" "}
-                {exam.questions.length}
+                Question {currentQuestion + 1} of {exam.questions.length}
               </p>
             </div>
 
@@ -197,8 +247,7 @@ export default function ExamTakingPage() {
                 </p>
 
                 <p className="text-lg">
-                  {answeredCount}/
-                  {exam.questions.length}
+                  {answeredCount}/{exam.questions.length}
                 </p>
               </div>
 
@@ -227,18 +276,15 @@ export default function ExamTakingPage() {
               Question {currentQuestion + 1}
             </div>
 
-            <h3 className="text-xl">
-              {question.question}
-            </h3>
+            <h3 className="text-xl">{question.question}</h3>
           </div>
 
           <div className="space-y-3">
             {question.options.map((option, index) => (
               <button
                 key={index}
-                onClick={() =>
-                  handleAnswerSelect(option)
-                }
+                type="button"
+                onClick={() => handleAnswerSelect(option)}
                 className={`w-full text-left p-4 rounded-lg border-2 transition-all ${
                   currentAnswer === option
                     ? "border-primary bg-primary/5"
@@ -268,10 +314,9 @@ export default function ExamTakingPage() {
         {/* Navigation */}
         <div className="flex items-center justify-between">
           <button
+            type="button"
             onClick={() =>
-              setCurrentQuestion((prev) =>
-                Math.max(0, prev - 1)
-              )
+              setCurrentQuestion((prev) => Math.max(0, prev - 1))
             }
             disabled={currentQuestion === 0}
             className="flex items-center gap-2 px-6 py-3 bg-card border border-border rounded-lg hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
@@ -280,24 +325,20 @@ export default function ExamTakingPage() {
             Previous
           </button>
 
-          {currentQuestion ===
-          exam.questions.length - 1 ? (
+          {currentQuestion === exam.questions.length - 1 ? (
             <button
-              onClick={() =>
-                setShowSubmitConfirm(true)
-              }
-              className="flex items-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => setShowSubmitConfirm(true)}
+              className="flex items-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 transition-colors"
             >
               <CheckCircle className="w-5 h-5" />
-              Submit Exam
+              {isSubmitting ? "Submitting..." : "Submit Exam"}
             </button>
           ) : (
             <button
-              onClick={() =>
-                setCurrentQuestion((prev) =>
-                  prev + 1
-                )
-              }
+              type="button"
+              onClick={() => setCurrentQuestion((prev) => prev + 1)}
               className="flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity"
             >
               Next
@@ -308,17 +349,14 @@ export default function ExamTakingPage() {
 
         {/* Navigator */}
         <div className="bg-card rounded-xl shadow-sm p-6 mt-4 border border-border">
-          <h4 className="mb-4">
-            Question Navigator
-          </h4>
+          <h4 className="mb-4">Question Navigator</h4>
 
           <div className="grid grid-cols-10 gap-2">
             {exam.questions.map((q, index) => (
               <button
                 key={q.id}
-                onClick={() =>
-                  setCurrentQuestion(index)
-                }
+                type="button"
+                onClick={() => setCurrentQuestion(index)}
                 className={`aspect-square rounded-lg border-2 transition-all ${
                   currentQuestion === index
                     ? "border-primary bg-primary text-primary-foreground"
@@ -337,30 +375,30 @@ export default function ExamTakingPage() {
       {showSubmitConfirm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-card rounded-xl shadow-2xl p-8 max-w-md w-full border border-border">
-            <h3 className="mb-4">
-              Submit Exam?
-            </h3>
+            <h3 className="mb-4">Submit Exam?</h3>
 
             <p className="text-muted-foreground mb-6">
-              You have answered {answeredCount} out of{" "}
-              {exam.questions.length} questions.
+              You have answered {answeredCount} out of {exam.questions.length}{" "}
+              questions.
             </p>
 
             <div className="flex gap-3">
               <button
-                onClick={() =>
-                  setShowSubmitConfirm(false)
-                }
-                className="flex-1 px-4 py-3 bg-accent text-accent-foreground rounded-lg"
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => setShowSubmitConfirm(false)}
+                className="flex-1 px-4 py-3 bg-accent text-accent-foreground rounded-lg disabled:opacity-50"
               >
                 Cancel
               </button>
 
               <button
-                onClick={handleSubmit}
-                className="flex-1 px-4 py-3 bg-primary text-primary-foreground rounded-lg"
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => void handleSubmit()}
+                className="flex-1 px-4 py-3 bg-primary text-primary-foreground rounded-lg disabled:opacity-50"
               >
-                Submit
+                {isSubmitting ? "Submitting..." : "Submit"}
               </button>
             </div>
           </div>

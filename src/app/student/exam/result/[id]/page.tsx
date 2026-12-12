@@ -9,6 +9,8 @@ import {
   Home,
 } from "lucide-react";
 
+import { apiDataFetcher } from "@/lib/fetcher";
+
 interface QuestionReview {
   id: string;
   question: string;
@@ -28,18 +30,6 @@ interface ExamResult {
   questions: QuestionReview[];
 }
 
-const fetcher = async (url: string) => {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error("Failed to load result");
-  }
-
-  const data = await response.json();
-
-  return data.data || data;
-};
-
 export default function ExamResultPage() {
   const router = useRouter();
   const params = useParams();
@@ -54,7 +44,7 @@ export default function ExamResultPage() {
     attemptId
       ? `/api/exam-attempts/${attemptId}`
       : null,
-    fetcher
+    apiDataFetcher
   );
 
   if (isLoading) {

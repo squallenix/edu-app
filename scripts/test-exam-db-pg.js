@@ -22,7 +22,7 @@ async function main() {
     await pool.query('DELETE FROM "Exam" WHERE title LIKE $1', ['Test Exam%']);
     await pool.query('DELETE FROM "Teacher" WHERE email = $1', [teacherEmail]);
     await pool.query('DELETE FROM "Student" WHERE email = $1', [studentEmail]);
-  } catch (e) {
+  } catch {
     // ignore
   }
 

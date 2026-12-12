@@ -36,26 +36,29 @@ model Exam {
   // Relations
   enrollments EnrolledExam[]
   questions   Question[]
-  
+
   @@index([createdById])
+  @@index([status, createdAt])
 }
 
 model EnrolledExam {
-  id        String    @id @default(cuid())
-  title     String
-  studentId String
-  student   Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  examId    String
-  exam      Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
-  
-  score     Float?
-  status    String    @default("pending") // "pending", "completed", "graded"
-  enrolledAt DateTime @default(now())
-  completedAt DateTime?
+  id           String    @id @default(cuid())
+  title        String
+  studentId    String
+  student      Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  examId       String
+  exam         Exam      @relation(fields: [examId], references: [id], onDelete: Cascade)
 
+  score        Float?
+  correctCount Int?
+  answers      Json?
+  status       String    @default("pending") // "pending", "approved", "rejected", "completed"
+  enrolledAt   DateTime  @default(now())
+  completedAt  DateTime?
 
   @@unique([studentId, examId])
   @@index([examId])
+  @@index([studentId, status])
 }
 
 model Assignment {
@@ -130,8 +133,6 @@ model Student {
   // Relations
   enrollments EnrolledExam[]
   submissions Submission[] @relation("SubmittedBy")
-
-  @@index([email])
 }
 
 model Teacher {
@@ -146,8 +147,6 @@ model Teacher {
   createdExams      Exam[]
   createdAssignments Assignment[]
   gradedSubmissions Submission[] @relation("GradedBy")
-
-  @@index([email])
 }
 
 model Admin {
@@ -157,8 +156,6 @@ model Admin {
   name      String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
-  @@index([email])
 }
   model StudyMaterial {
     id          String   @id @default(cuid())

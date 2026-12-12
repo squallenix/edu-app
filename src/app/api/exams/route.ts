@@ -1,32 +1,12 @@
+import { randomBytes } from "crypto";
 import bcrypt from "bcrypt";
-import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 
-import { authOptions } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import { ExamStatus } from "@/generated/prisma/enums";
-
-type ExamQuestionInput = {
-  question?: unknown;
-  options?: unknown;
-  correctAnswer?: unknown;
-};
-
-type ValidExamQuestion = {
-  question: string;
-  options: string[];
-  correctAnswer: number;
-};
-
-type ExamCreateInput = {
-  title?: unknown;
-  duration?: unknown;
-  availableDate?: unknown;
-  availableTime?: unknown;
-  questions?: unknown;
-};
-
-const SYSTEM_TEACHER_EMAIL = "system-admin@eduassist.local";
+import { requireSession } from "@/lib/auth-guards";
+import { SYSTEM_TEACHER_EMAIL, normalizeEmail } from "@/lib/constants";
+import { prisma } from "@/lib/prisma";
+import { createExamPayloadSchema } from "@/validation/exam.validation";
 
 async function getSystemTeacherId() {
   const existingTeacher = await prisma.teacher.findUnique({
@@ -39,10 +19,8 @@ async function getSystemTeacherId() {
     return existingTeacher.id;
   }
 
-  const password = await bcrypt.hash(
-    "system-owned-account",
-    10
-  );
+  const unguessableSecret = randomBytes(48).toString("hex");
+  const password = await bcrypt.hash(unguessableSecret, 12);
 
   const systemTeacher = await prisma.teacher.create({
     data: {
@@ -55,50 +33,10 @@ async function getSystemTeacherId() {
   return systemTeacher.id;
 }
 
-function getValidQuestions(value: unknown) {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-
-  return value.filter(
-    (question): question is ValidExamQuestion => {
-      if (
-        typeof question !== "object" ||
-        question === null
-      ) {
-        return false;
-      }
-
-      const candidate = question as ExamQuestionInput;
-
-      return (
-        typeof candidate.question === "string" &&
-        Array.isArray(candidate.options) &&
-        candidate.options.every(
-          (option) => typeof option === "string"
-        ) &&
-        typeof candidate.correctAnswer === "number"
-      );
-    }
-  );
-}
-
-function getScheduledDate(
-  availableDate: unknown,
-  availableTime: unknown
-) {
-  if (
-    typeof availableDate !== "string" ||
-    typeof availableTime !== "string" ||
-    !availableDate ||
-    !availableTime
-  ) {
-    return null;
-  }
-
-  const scheduledAt = new Date(
-    `${availableDate}T${availableTime}:00`
-  );
+function getScheduledDate(availableDate: string, availableTime: string) {
+  const normalizedTime =
+    availableTime.length === 5 ? `${availableTime}:00` : availableTime;
+  const scheduledAt = new Date(`${availableDate}T${normalizedTime}`);
 
   if (Number.isNaN(scheduledAt.getTime())) {
     return null;
@@ -109,38 +47,35 @@ function getScheduledDate(
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession(authOptions);
+    const auth = await requireSession();
+    if (auth.error) {
+      return auth.error;
+    }
 
-    if (!session?.user?.email) {
+    const { session } = auth;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
       return NextResponse.json(
-        { error: "Unauthorized" },
-        { status: 401 }
+        { error: "Invalid request body" },
+        { status: 400 }
       );
     }
 
-    const body = (await req.json()) as ExamCreateInput;
-    const title =
-      typeof body.title === "string"
-        ? body.title.trim()
-        : "";
-    const duration =
-      typeof body.duration === "number"
-        ? body.duration
-        : null;
-    const scheduledAt = getScheduledDate(
-      body.availableDate,
-      body.availableTime
-    );
-    const questions = getValidQuestions(body.questions);
-
-    if (
-      !title ||
-      !duration ||
-      !scheduledAt ||
-      questions.length === 0
-    ) {
+    const parsed = createExamPayloadSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "Invalid exam data" },
+        { error: parsed.error.issues[0]?.message ?? "Invalid exam data" },
+        { status: 400 }
+      );
+    }
+
+    const { title, duration, availableDate, availableTime, questions } =
+      parsed.data;
+
+    const scheduledAt = getScheduledDate(availableDate, availableTime);
+    if (!scheduledAt) {
+      return NextResponse.json(
+        { error: "Invalid scheduled date or time" },
         { status: 400 }
       );
     }
@@ -150,7 +85,7 @@ export async function POST(req: Request) {
     if (session.user.role === "teacher") {
       const teacher = await prisma.teacher.findUnique({
         where: {
-          email: session.user.email,
+          email: normalizeEmail(session.user.email!),
         },
       });
 
@@ -180,16 +115,13 @@ export async function POST(req: Request) {
         status: ExamStatus.DRAFT,
         createdById,
         questions: {
-          create: questions.map((question, index) => {
-            return {
-              type: "multiple_choice",
-              content: question.question,
-              options: JSON.stringify(question.options),
-              answer:
-                question.options[question.correctAnswer] ?? null,
-              order: index + 1,
-            };
-          }),
+          create: questions.map((question, index) => ({
+            type: "multiple_choice",
+            content: question.question,
+            options: JSON.stringify(question.options),
+            answer: question.options[question.correctAnswer] ?? null,
+            order: index + 1,
+          })),
         },
       },
       include: {
@@ -216,45 +148,60 @@ export async function POST(req: Request) {
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
+    const auth = await requireSession();
+    if (auth.error) {
+      return auth.error;
+    }
 
-    // fetch exams with creator and questions
+    const { session } = auth;
+
     const exams = await prisma.exam.findMany({
       where: {
         status: ExamStatus.PUBLISHED,
       },
-      include: { createdBy: true, questions: true },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        duration: true,
+        dueDate: true,
+        createdBy: {
+          select: {
+            name: true,
+            email: true,
+          },
+        },
+        _count: {
+          select: {
+            questions: true,
+          },
+        },
+      },
       orderBy: { createdAt: "desc" },
     });
 
-    // if there's a logged-in student, fetch their enrollments
-    let studentEnrollments: Array<{
-      examId: string;
-      status: string;
-    }> = [];
+    const enrollmentByExamId = new Map<string, string>();
 
-    if (session?.user?.email) {
+    if (session.user.role === "student" && session.user.email) {
       const student = await prisma.student.findUnique({
-        where: { email: session.user.email },
+        where: { email: normalizeEmail(session.user.email) },
+        select: { id: true },
       });
 
       if (student) {
         const enrollments = await prisma.enrolledExam.findMany({
           where: { studentId: student.id },
+          select: { examId: true, status: true },
         });
 
-        studentEnrollments = enrollments.map((e) => ({
-          examId: e.examId,
-          status: e.status,
-        }));
+        for (const enrollment of enrollments) {
+          enrollmentByExamId.set(enrollment.examId, enrollment.status);
+        }
       }
     }
 
     const payload = exams.map((exam) => {
-      const enrollment = studentEnrollments.find(
-        (en) => en.examId === exam.id
-      );
-
+      const enrollmentStatus = enrollmentByExamId.get(exam.id);
       const isSystemCreator =
         exam.createdBy?.email === SYSTEM_TEACHER_EMAIL;
 
@@ -264,14 +211,15 @@ export async function GET() {
         subject: exam.description ?? "",
         creator: exam.createdBy?.name ?? "",
         creatorType: isSystemCreator ? "admin" : "teacher",
-        questions: exam.questions?.length ?? 0,
+        questions: exam._count.questions,
         duration: exam.duration ?? 0,
         date: exam.dueDate ? exam.dueDate.toISOString() : null,
-        availableAt: exam.dueDate
-          ? exam.dueDate.toISOString()
-          : null,
-        hasAccess: isSystemCreator || (!!enrollment && enrollment.status === "approved"),
-        requestPending: !!enrollment && enrollment.status === "pending",
+        availableAt: exam.dueDate ? exam.dueDate.toISOString() : null,
+        hasAccess:
+          isSystemCreator ||
+          enrollmentStatus === "approved" ||
+          enrollmentStatus === "completed",
+        requestPending: enrollmentStatus === "pending",
       };
     });
 

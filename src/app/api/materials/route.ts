@@ -1,20 +1,23 @@
 import { NextResponse } from "next/server";
 
-import { prisma } from "@/lib/prisma";
+import { requireSession } from "@/lib/auth-guards";
+import { getStudyMaterialsList } from "@/lib/dashboard-queries";
 
 export async function GET() {
-  const materials = await prisma.studyMaterial.findMany({
-    orderBy: { createdAt: "desc" },
-  });
+  try {
+    const auth = await requireSession();
+    if (auth.error) {
+      return auth.error;
+    }
 
-  const payload = materials.map((m) => ({
-    _id: m.id,
-    title: m.title,
-    subject: m.subject,
-    type: m.type,
-    uploadDate: m.createdAt.toISOString(),
-    fileUrl: m.fileUrl,
-  }));
+    const payload = await getStudyMaterialsList();
+    return NextResponse.json({ materials: payload });
+  } catch (error) {
+    console.error("Fetch materials error:", error);
 
-  return NextResponse.json({ materials: payload });
+    return NextResponse.json(
+      { error: "Failed to fetch materials" },
+      { status: 500 }
+    );
+  }
 }

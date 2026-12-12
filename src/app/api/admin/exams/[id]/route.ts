@@ -1,52 +1,41 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
+import { isPrismaErrorCode, requireAdmin } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
-import { authOptions } from "@/lib/auth";
 
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(
-    authOptions
-  );
-  console.log("[admin/exams DELETE] session:", session);
+  try {
+    const auth = await requireAdmin();
+    if (auth.error) {
+      return auth.error;
+    }
 
-  if (!session?.user) {
-    return NextResponse.json(
-      { error: "Unauthorized" },
-      { status: 401 }
-    );
-  }
+    const { id } = await params;
 
-  // Allow when session reports admin role or when the user's email exists in Admin table
-  let isAdmin = false;
-  if (session.user.role === "admin") {
-    isAdmin = true;
-  } else if (session.user.email) {
-    const admin = await prisma.admin.findUnique({
-      where: { email: session.user.email },
+    await prisma.exam.delete({
+      where: {
+        id,
+      },
     });
 
-    console.log("[admin/exams DELETE] admin lookup:", !!admin, session.user.email);
+    return NextResponse.json({
+      success: true,
+    });
+  } catch (error) {
+    if (isPrismaErrorCode(error, "P2025")) {
+      return NextResponse.json(
+        { error: "Exam not found" },
+        { status: 404 }
+      );
+    }
 
-    if (admin) isAdmin = true;
+    console.error("Delete exam error:", error);
+    return NextResponse.json(
+      { error: "Failed to delete exam" },
+      { status: 500 }
+    );
   }
-
-  if (!isAdmin) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const { id } = await params;
-
-  await prisma.exam.delete({
-    where: {
-      id,
-    },
-  });
-
-  return NextResponse.json({
-    success: true,
-  });
 }

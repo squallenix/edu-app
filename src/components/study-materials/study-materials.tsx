@@ -13,6 +13,9 @@ import {
   FolderOpen,
 } from "lucide-react";
 
+import { isSafeHttpUrl } from "@/lib/constants";
+import { apiFetcher } from "@/lib/fetcher";
+
 export interface StudyMaterial {
   _id?: string;
   id?: number | string;
@@ -27,41 +30,35 @@ interface StudyMaterialsProps {
   materials: StudyMaterial[];
 }
 
-export function StudyMaterialsGrid({
-  materials,
-}: StudyMaterialsProps) {
+export function StudyMaterialsGrid({ materials }: StudyMaterialsProps) {
   const getTypeTone = (type: string) => {
     switch (type) {
       case "PDF":
       case "Document":
         return {
           icon: "bg-rose-50 text-rose-600 ring-rose-100",
-          badge:
-            "bg-rose-50 text-rose-700 ring-rose-100",
+          badge: "bg-rose-50 text-rose-700 ring-rose-100",
           bar: "bg-rose-500",
         };
 
       case "Video":
         return {
           icon: "bg-violet-50 text-violet-600 ring-violet-100",
-          badge:
-            "bg-violet-50 text-violet-700 ring-violet-100",
+          badge: "bg-violet-50 text-violet-700 ring-violet-100",
           bar: "bg-violet-500",
         };
 
       case "Link":
         return {
           icon: "bg-sky-50 text-sky-600 ring-sky-100",
-          badge:
-            "bg-sky-50 text-sky-700 ring-sky-100",
+          badge: "bg-sky-50 text-sky-700 ring-sky-100",
           bar: "bg-sky-500",
         };
 
       default:
         return {
           icon: "bg-emerald-50 text-emerald-600 ring-emerald-100",
-          badge:
-            "bg-emerald-50 text-emerald-700 ring-emerald-100",
+          badge: "bg-emerald-50 text-emerald-700 ring-emerald-100",
           bar: "bg-emerald-500",
         };
     }
@@ -84,26 +81,33 @@ export function StudyMaterialsGrid({
     }
   };
 
-  const handleDownload = (material: StudyMaterial) => {
-    if (!material.fileUrl) return;
-
-    window.open(material.fileUrl, "_blank");
-  };
-
-  const groupedMaterials = materials.reduce<
-    Record<string, StudyMaterial[]>
-  >((acc, material) => {
-    const subject =
-      material.subject?.trim() || "General";
-
-    if (!acc[subject]) {
-      acc[subject] = [];
+  const formatUploadDate = (value: string) => {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) {
+      return value;
     }
 
-    acc[subject].push(material);
+    return parsed.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
+  };
 
-    return acc;
-  }, {});
+  const groupedMaterials = materials.reduce<Record<string, StudyMaterial[]>>(
+    (acc, material) => {
+      const subject = material.subject?.trim() || "General";
+
+      if (!acc[subject]) {
+        acc[subject] = [];
+      }
+
+      acc[subject].push(material);
+
+      return acc;
+    },
+    {}
+  );
 
   return (
     <div className="space-y-8">
@@ -133,102 +137,98 @@ export function StudyMaterialsGrid({
             <FolderOpen className="h-4 w-4 text-muted-foreground" />
             <span>
               {materials.length}{" "}
-              {materials.length === 1
-                ? "material"
-                : "materials"}
+              {materials.length === 1 ? "material" : "materials"}
             </span>
           </div>
         </div>
       </div>
 
-      {Object.entries(groupedMaterials).map(
-        ([subject, subjectMaterials]) => (
-          <div key={subject} className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-semibold text-foreground">
-                  {subject}
-                </h3>
+      {Object.entries(groupedMaterials).map(([subject, subjectMaterials]) => (
+        <div key={subject} className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-semibold text-foreground">
+                {subject}
+              </h3>
 
-                <p className="text-sm text-muted-foreground">
-                  {subjectMaterials.length}{" "}
-                  {subjectMaterials.length === 1
-                    ? "resource"
-                    : "resources"}{" "}
-                  available
-                </p>
-              </div>
-
-              <div className="h-px flex-1 bg-border" />
+              <p className="text-sm text-muted-foreground">
+                {subjectMaterials.length}{" "}
+                {subjectMaterials.length === 1 ? "resource" : "resources"}{" "}
+                available
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {subjectMaterials.map((material) => {
-                const tone = getTypeTone(material.type);
+            <div className="h-px flex-1 bg-border" />
+          </div>
 
-                return (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {subjectMaterials.map((material) => {
+              const tone = getTypeTone(material.type);
+
+              return (
+                <div
+                  key={String(
+                    material._id ??
+                      material.id ??
+                      `${subject}-${material.title}`
+                  )}
+                  className="group relative overflow-hidden rounded-xl border border-border bg-card p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
+                >
                   <div
-                    key={String(
-                      material._id ??
-                        material.id ??
-                        `${subject}-${material.title}`
-                    )}
-                    className="group relative overflow-hidden rounded-xl border border-border bg-card p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
-                  >
-                    <div
-                      className={`absolute inset-x-0 top-0 h-1 ${tone.bar}`}
-                    />
+                    className={`absolute inset-x-0 top-0 h-1 ${tone.bar}`}
+                  />
 
-                    <div className="flex items-start gap-4">
-                      <div
-                        className={`rounded-lg p-2.5 ring-1 ${tone.icon}`}
-                      >
-                        {getIcon(material.type)}
+                  <div className="flex items-start gap-4">
+                    <div className={`rounded-lg p-2.5 ring-1 ${tone.icon}`}>
+                      {getIcon(material.type)}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ${tone.badge}`}
+                        >
+                          {material.type}
+                        </span>
+
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          {formatUploadDate(material.uploadDate)}
+                        </span>
                       </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-2 flex flex-wrap items-center gap-2">
-                          <span
-                            className={`rounded-md px-2 py-1 text-xs font-medium ring-1 ${tone.badge}`}
-                          >
-                            {material.type}
-                          </span>
+                      <h4 className="line-clamp-2 text-base font-semibold leading-snug text-foreground">
+                        {material.title}
+                      </h4>
+                    </div>
 
-                          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                            <CalendarDays className="h-3.5 w-3.5" />
-                            {material.uploadDate}
-                          </span>
-                        </div>
-
-                        <h4 className="line-clamp-2 text-base font-semibold leading-snug text-foreground">
-                          {material.title}
-                        </h4>
-                      </div>
-
-                      <button
-                        onClick={() =>
-                          handleDownload(material)
-                        }
-                        disabled={!material.fileUrl}
-                        title={
-                          material.fileUrl
-                            ? "Open material"
-                            : "No file available"
-                        }
-                        className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                        type="button"
+                    {material.fileUrl && isSafeHttpUrl(material.fileUrl) ? (
+                      <a
+                        href={material.fileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open material"
                         aria-label={`Open ${material.title}`}
+                        className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                       >
                         <Download className="h-5 w-5" />
-                      </button>
-                    </div>
+                      </a>
+                    ) : (
+                      <span
+                        title="No file available"
+                        aria-label={`No file available for ${material.title}`}
+                        className="cursor-not-allowed rounded-lg p-2 text-muted-foreground opacity-40"
+                      >
+                        <Download className="h-5 w-5" />
+                      </span>
+                    )}
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              );
+            })}
           </div>
-        )
-      )}
+        </div>
+      ))}
 
       {Object.keys(groupedMaterials).length === 0 && (
         <div className="rounded-xl border border-dashed border-border bg-card px-6 py-14 text-center">
@@ -249,33 +249,27 @@ export function StudyMaterialsGrid({
   );
 }
 
-const fetcher = async (url: string) => {
-  const response = await fetch(url);
+interface MaterialsApiResponse {
+  materials?: StudyMaterial[];
+}
 
-  if (!response.ok) {
-    const error = await response
-      .json()
-      .catch(() => ({}));
-
-    throw new Error(
-      error.error || "Failed to fetch materials"
-    );
-  }
-
-  return response.json();
-};
-
-export default function StudyMaterials() {
+export default function StudyMaterials({
+  initialMaterials,
+}: {
+  initialMaterials?: StudyMaterial[];
+}) {
   const router = useRouter();
-  const { data, error, isLoading } = useSWR(
+  const { data, error, isLoading } = useSWR<MaterialsApiResponse>(
     "/api/materials",
-    fetcher
+    apiFetcher,
+    initialMaterials
+      ? { fallbackData: { materials: initialMaterials } }
+      : undefined
   );
 
-  const materials: StudyMaterial[] =
-    data?.materials || data || [];
+  const materials: StudyMaterial[] = data?.materials ?? initialMaterials ?? [];
 
-  if (isLoading) {
+  if (isLoading && !initialMaterials) {
     return (
       <div className="rounded-xl border border-border bg-card p-8 shadow-sm">
         <div className="flex items-center gap-4">

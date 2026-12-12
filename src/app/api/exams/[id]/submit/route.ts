@@ -1,42 +1,72 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
 import { ExamStatus } from "@/generated/prisma/enums";
+import { isPrismaErrorCode, requireStudent } from "@/lib/auth-guards";
+import { SYSTEM_TEACHER_EMAIL } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
-
-const SYSTEM_TEACHER_EMAIL = "system-admin@eduassist.local";
+import { submitExamSchema } from "@/validation/exam.validation";
 
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requireStudent();
+    if (auth.error) {
+      return auth.error;
     }
 
-    const student = await prisma.student.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (!student) {
-      return NextResponse.json({ error: "Student not found" }, { status: 404 });
-    }
-
+    const { student } = auth;
     const { id: examId } = await params;
-    const body = await req.json();
-    const answers: Record<string, string> = body.answers || {};
+
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Invalid request body" },
+        { status: 400 }
+      );
+    }
+
+    const parsed = submitExamSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Invalid answers payload",
+        },
+        { status: 400 }
+      );
+    }
+
+    const { answers } = parsed.data;
 
     const exam = await prisma.exam.findUnique({
       where: { id: examId },
-      include: { questions: true, createdBy: true },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        dueDate: true,
+        createdBy: {
+          select: {
+            email: true,
+          },
+        },
+        questions: {
+          orderBy: { order: "asc" },
+          select: {
+            order: true,
+            answer: true,
+          },
+        },
+      },
     });
 
     if (!exam) {
-      return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Exam not found" },
+        { status: 404 }
+      );
     }
 
     if (
@@ -49,70 +79,112 @@ export async function POST(
       );
     }
 
-    const existing = await prisma.enrolledExam.findFirst({
-      where: { studentId: student.id, examId },
+    const existing = await prisma.enrolledExam.findUnique({
+      where: {
+        studentId_examId: {
+          studentId: student.id,
+          examId,
+        },
+      },
     });
+
+    if (existing?.status === "completed") {
+      return NextResponse.json(
+        {
+          error: "Exam already submitted",
+          attemptId: existing.id,
+        },
+        { status: 409 }
+      );
+    }
 
     const isOpenAccess =
       exam.createdBy?.email === SYSTEM_TEACHER_EMAIL;
 
-    if (
-      !isOpenAccess &&
-      existing?.status !== "approved" &&
-      existing?.status !== "completed"
-    ) {
+    if (!isOpenAccess && existing?.status !== "approved") {
       return NextResponse.json(
         { error: "Exam access not approved" },
         { status: 403 }
       );
     }
 
-    const questions = (exam.questions || []).sort((a, b) => a.order - b.order);
-
     let correct = 0;
 
-    for (const q of questions) {
+    for (const q of exam.questions) {
       const qId = String(q.order);
       const submitted = answers[qId];
 
       if (!submitted) continue;
 
-      // stored answer is option text
       if (q.answer && submitted === q.answer) {
         correct++;
       }
     }
 
-    const total = questions.length || 1;
+    const total = exam.questions.length || 1;
     const score = Math.round((correct / total) * 100);
 
     let recordId: string;
 
     if (existing) {
-      const updated = await prisma.enrolledExam.update({
-        where: { id: existing.id },
-        data: { score, status: "completed", completedAt: new Date() },
-      });
-
-      recordId = updated.id;
-    } else {
-      const created = await prisma.enrolledExam.create({
+      const updated = await prisma.enrolledExam.updateMany({
+        where: {
+          id: existing.id,
+          status: { not: "completed" },
+        },
         data: {
-          title: exam.title,
-          studentId: student.id,
-          examId: exam.id,
           score,
+          correctCount: correct,
+          answers,
           status: "completed",
           completedAt: new Date(),
         },
       });
 
-      recordId = created.id;
+      if (updated.count === 0) {
+        return NextResponse.json(
+          {
+            error: "Exam already submitted",
+            attemptId: existing.id,
+          },
+          { status: 409 }
+        );
+      }
+
+      recordId = existing.id;
+    } else {
+      try {
+        const created = await prisma.enrolledExam.create({
+          data: {
+            title: exam.title,
+            studentId: student.id,
+            examId: exam.id,
+            score,
+            correctCount: correct,
+            answers,
+            status: "completed",
+            completedAt: new Date(),
+          },
+        });
+
+        recordId = created.id;
+      } catch (err) {
+        if (isPrismaErrorCode(err, "P2002")) {
+          return NextResponse.json(
+            { error: "Exam already submitted" },
+            { status: 409 }
+          );
+        }
+        throw err;
+      }
     }
 
     return NextResponse.json({ attemptId: recordId, score });
   } catch (error) {
     console.error("Submit exam error:", error);
-    return NextResponse.json({ error: "Failed to submit exam" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to submit exam" },
+      { status: 500 }
+    );
   }
 }

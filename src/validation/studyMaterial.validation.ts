@@ -1,21 +1,36 @@
 import { z } from "zod";
+import { isSafeHttpUrl } from "@/lib/constants";
+
+export const studyMaterialTypes = [
+  "PDF",
+  "Video",
+  "Document",
+  "Link",
+] as const;
 
 export const createStudyMaterialSchema = z.object({
-  title: z.string().min(2).max(200),
+  title: z
+    .string()
+    .trim()
+    .min(2, "Title must be at least 2 characters")
+    .max(200),
 
-  subject: z.string().min(2).max(100),
+  subject: z
+    .string()
+    .trim()
+    .min(2, "Subject must be at least 2 characters")
+    .max(100),
 
-  type: z.enum([
-    "pdf",
-    "video",
-    "note",
-    "presentation",
-  ]),
+  type: z.enum(studyMaterialTypes),
 
   fileUrl: z
     .string()
-    .url()
-    .optional(),
+    .trim()
+    .optional()
+    .transform((val) => (val ? val : null))
+    .refine((val) => val === null || isSafeHttpUrl(val), {
+      message: "fileUrl must be a valid http or https URL",
+    }),
 });
 
 export const updateStudyMaterialSchema =

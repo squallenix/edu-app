@@ -1,14 +1,27 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
 import { ExamStatus } from "@/generated/prisma/enums";
-import { authOptions } from "@/lib/auth";
+import { requireSession } from "@/lib/auth-guards";
+import { SYSTEM_TEACHER_EMAIL, normalizeEmail } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
-
-const SYSTEM_TEACHER_EMAIL = "system-admin@eduassist.local";
 
 function isExamAvailable(dueDate: Date) {
   return dueDate.getTime() <= Date.now();
+}
+
+function parseOptions(raw: string | null): string[] {
+  if (!raw) {
+    return [];
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function GET(
@@ -16,16 +29,44 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
+    const auth = await requireSession();
+    if (auth.error) {
+      return auth.error;
+    }
+
+    const { session } = auth;
     const { id: examId } = await params;
 
     const exam = await prisma.exam.findUnique({
       where: { id: examId },
-      include: { questions: true, createdBy: true },
+      select: {
+        id: true,
+        title: true,
+        duration: true,
+        dueDate: true,
+        status: true,
+        createdBy: {
+          select: {
+            email: true,
+            name: true,
+          },
+        },
+        questions: {
+          orderBy: { order: "asc" },
+          select: {
+            order: true,
+            content: true,
+            options: true,
+          },
+        },
+      },
     });
 
     if (!exam) {
-      return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Exam not found" },
+        { status: 404 }
+      );
     }
 
     if (exam.status !== ExamStatus.PUBLISHED) {
@@ -38,16 +79,11 @@ export async function GET(
     const isOpenAccess =
       exam.createdBy?.email === SYSTEM_TEACHER_EMAIL;
 
-    if (!isOpenAccess) {
-      if (!session?.user?.email) {
-        return NextResponse.json(
-          { error: "Unauthorized" },
-          { status: 401 }
-        );
-      }
-
-      const student = await prisma.student.findUnique({
-        where: { email: session.user.email },
+    let student: { id: string } | null = null;
+    if (session.user.role === "student") {
+      student = await prisma.student.findUnique({
+        where: { email: normalizeEmail(session.user.email!) },
+        select: { id: true },
       });
 
       if (!student) {
@@ -56,19 +92,30 @@ export async function GET(
           { status: 404 }
         );
       }
+    }
 
-      const enrollment =
-        await prisma.enrolledExam.findFirst({
+    const enrollment = student
+      ? await prisma.enrolledExam.findUnique({
           where: {
-            examId,
-            studentId: student.id,
-            status: {
-              in: ["approved", "completed"],
+            studentId_examId: {
+              studentId: student.id,
+              examId,
             },
           },
-        });
+          select: {
+            id: true,
+            status: true,
+          },
+        })
+      : null;
 
-      if (!enrollment) {
+    if (!isOpenAccess) {
+      if (
+        !student ||
+        !enrollment ||
+        (enrollment.status !== "approved" &&
+          enrollment.status !== "completed")
+      ) {
         return NextResponse.json(
           { error: "Exam access not approved" },
           { status: 403 }
@@ -76,15 +123,20 @@ export async function GET(
       }
     }
 
-    const questions = (exam.questions || [])
-      .sort((a, b) => a.order - b.order)
-      .map((q) => ({
-        id: q.order, // expose numeric id for the client navigator
-        question: q.content,
-        options: q.options ? JSON.parse(q.options) : [],
-      }));
+    const alreadyCompleted = enrollment?.status === "completed";
+    const available = isExamAvailable(exam.dueDate);
+    const canTake = available && !alreadyCompleted;
 
-    const totalMarks = questions.length; // 1 point each by default
+    const questions = canTake
+      ? exam.questions.map((q) => ({
+          id: q.order,
+          question: q.content,
+          options: parseOptions(q.options),
+        }))
+      : [];
+
+    const questionCount = exam.questions.length;
+    const totalMarks = questionCount;
 
     return NextResponse.json({
       data: {
@@ -92,14 +144,19 @@ export async function GET(
         title: exam.title,
         duration: exam.duration ?? 0,
         availableAt: exam.dueDate.toISOString(),
-        canTake: isExamAvailable(exam.dueDate),
+        canTake,
+        alreadyCompleted,
+        completedAttemptId: alreadyCompleted ? enrollment!.id : null,
         totalMarks,
-        questionCount: questions.length,
+        questionCount,
         questions,
       },
     });
   } catch (error) {
     console.error("Fetch exam by id error:", error);
-    return NextResponse.json({ error: "Failed to fetch exam" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to fetch exam" },
+      { status: 500 }
+    );
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { signIn } from "next-auth/react";
 import { BookOpen, GraduationCap, UserCircle } from "lucide-react";
 
 export default function SignupPage() {
@@ -54,12 +55,14 @@ export default function SignupPage() {
     setMessage("");
 
     try {
+      const normalizedEmail = formData.email.trim().toLowerCase();
+
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fullName: formData.fullName,
-          email: formData.email,
+          email: normalizedEmail,
           password: formData.password,
           role,
         }),
@@ -71,11 +74,22 @@ export default function SignupPage() {
         setMessage(data.error || "Signup failed");
       } else {
         setMessage("Account created successfully!");
-        if(role === "teacher") {
-          router.push("/teacher/dashboard");
-        } else {
-          router.push("/student/dashboard");
+        const signInRes = await signIn("credentials", {
+          email: normalizedEmail,
+          password: formData.password,
+          role,
+          redirect: false,
+        });
+
+        if (signInRes?.error) {
+          router.push("/login");
+          return;
         }
+
+        router.push(
+          role === "teacher" ? "/teacher/dashboard" : "/student/dashboard"
+        );
+        router.refresh();
       }
     } catch {
       setMessage("Something went wrong");

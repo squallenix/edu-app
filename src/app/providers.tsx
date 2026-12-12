@@ -1,6 +1,9 @@
 "use client";
 
 import { SessionProvider } from "next-auth/react";
+import { SWRConfig } from "swr";
+
+import { apiFetcher } from "@/lib/fetcher";
 
 export default function Providers({
   children,
@@ -9,7 +12,15 @@ export default function Providers({
 }) {
   return (
     <SessionProvider>
-      {children}
+      <SWRConfig
+        value={{
+          fetcher: apiFetcher,
+          dedupingInterval: 5000,
+          errorRetryCount: 2,
+        }}
+      >
+        {children}
+      </SWRConfig>
     </SessionProvider>
   );
 }

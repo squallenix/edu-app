@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+build
+.git
+.env*
+graphify-out
+coverage
+*.log
+README.md

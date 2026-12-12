@@ -10,32 +10,19 @@ import {
   Play,
 } from "lucide-react";
 
+import { apiDataFetcher } from "@/lib/fetcher";
+
 interface Exam {
   _id: string;
   title: string;
   duration: number;
   availableAt: string;
   canTake: boolean;
+  alreadyCompleted?: boolean;
+  completedAttemptId?: string | null;
   totalMarks: number;
   questionCount: number;
 }
-
-const fetcher = async (url: string) => {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || "Failed to fetch exam");
-  }
-
-  const data = await response.json();
-
-  // Support both:
-  // { data: {...} }
-  // and
-  // { ... }
-  return data.data || data;
-};
 
 export default function ExamDetailPage() {
   const router = useRouter();
@@ -49,7 +36,7 @@ export default function ExamDetailPage() {
     isLoading,
   } = useSWR<Exam>(
     examId ? `/api/exams/${examId}` : null,
-    fetcher
+    apiDataFetcher
   );
 
   if (isLoading) {
@@ -214,19 +201,32 @@ export default function ExamDetailPage() {
             </ul>
           </div>
 
-          {/* Start Button */}
-          <button
-            onClick={handleStart}
-            disabled={!exam.canTake}
-            className="w-full bg-primary text-primary-foreground py-4 rounded-xl hover:opacity-90 transition-opacity flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Play className="w-5 h-5" />
-            <span>
-              {exam.canTake
-                ? "Start Exam"
-                : "Not Available Yet"}
-            </span>
-          </button>
+          {/* Start / Result Button */}
+          {exam.alreadyCompleted && exam.completedAttemptId ? (
+            <button
+              onClick={() =>
+                router.push(
+                  `/student/exam/result/${exam.completedAttemptId}`
+                )
+              }
+              className="w-full bg-primary text-primary-foreground py-4 rounded-xl hover:opacity-90 transition-opacity flex items-center justify-center gap-3"
+            >
+              <span>View Result</span>
+            </button>
+          ) : (
+            <button
+              onClick={handleStart}
+              disabled={!exam.canTake}
+              className="w-full bg-primary text-primary-foreground py-4 rounded-xl hover:opacity-90 transition-opacity flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Play className="w-5 h-5" />
+              <span>
+                {exam.canTake
+                  ? "Start Exam"
+                  : "Not Available Yet"}
+              </span>
+            </button>
+          )}
 
           {/* Warning */}
           <p className="text-center mt-4 text-sm text-muted-foreground">

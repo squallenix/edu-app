@@ -1,88 +1,61 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
+import { requireAdmin } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
-import { authOptions } from "@/lib/auth";
+import { createStudyMaterialSchema } from "@/validation/studyMaterial.validation";
 
 export async function GET() {
-  const session = await getServerSession(
-    authOptions
-  );
-  console.log("[admin/materials] GET session:", session);
+  try {
+    const auth = await requireAdmin();
+    if (auth.error) {
+      return auth.error;
+    }
 
-  if (!session?.user) {
-    return NextResponse.json(
-      { error: "Unauthorized" },
-      { status: 401 }
-    );
-  }
-
-  // Allow when session reports admin role or when the user's email exists in Admin table
-  let isAdmin = false;
-  if (session.user.role === "admin") {
-    isAdmin = true;
-  } else if (session.user.email) {
-    const admin = await prisma.admin.findUnique({
-      where: { email: session.user.email },
-    });
-
-    if (admin) isAdmin = true;
-  }
-
-  if (!isAdmin) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
-
-  const materials =
-    await prisma.studyMaterial.findMany({
+    const materials = await prisma.studyMaterial.findMany({
       orderBy: {
         createdAt: "desc",
       },
     });
 
-  return NextResponse.json(materials);
-}
-export async function POST(
-  request: Request
-) {
-  const session = await getServerSession(
-    authOptions
-  );
-  console.log("[admin/materials] POST session:", session);
-
-  if (!session?.user) {
+    return NextResponse.json(materials);
+  } catch (error) {
+    console.error("Fetch admin materials error:", error);
     return NextResponse.json(
-      { error: "Unauthorized" },
-      { status: 401 }
+      { error: "Failed to load materials" },
+      { status: 500 }
     );
   }
-  // Allow when session reports admin role or when the user's email exists in Admin table
-  let isAdmin = false;
-  if (session.user.role === "admin") {
-    isAdmin = true;
-  } else if (session.user.email) {
-    const admin = await prisma.admin.findUnique({
-      where: { email: session.user.email },
-    });
+}
 
-    console.log("[admin/materials] POST admin lookup:", !!admin, session.user.email);
+export async function POST(request: Request) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.error) {
+      return auth.error;
+    }
 
-    if (admin) isAdmin = true;
-  }
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Invalid request body" },
+        { status: 400 }
+      );
+    }
 
-  if (!isAdmin) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  }
+    const parsed = createStudyMaterialSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Invalid material data",
+        },
+        { status: 400 }
+      );
+    }
 
-  const {
-    title,
-    subject,
-    type,
-    fileUrl,
-  } = await request.json();
+    const { title, subject, type, fileUrl } = parsed.data;
 
-  const material =
-    await prisma.studyMaterial.create({
+    const material = await prisma.studyMaterial.create({
       data: {
         title,
         subject,
@@ -91,5 +64,12 @@ export async function POST(
       },
     });
 
-  return NextResponse.json(material);
+    return NextResponse.json(material, { status: 201 });
+  } catch (error) {
+    console.error("Create material error:", error);
+    return NextResponse.json(
+      { error: "Failed to create material" },
+      { status: 500 }
+    );
+  }
 }

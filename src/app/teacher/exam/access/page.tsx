@@ -12,32 +12,35 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
+import { apiFetcher } from "@/lib/fetcher";
+
 interface Student {
   _id: string;
   name: string;
   email: string;
   requestDate: string;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "completed";
 }
 
 interface ExamAccess {
   _id: string;
   examTitle: string;
-  examDate: string;
+  examDate: string | null;
   totalQuestions: number;
   students: Student[];
 }
 
-const fetcher = async (url: string) => {
-  const res = await fetch(url);
+function formatDate(value: string | null) {
+  if (!value) return "Not scheduled";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
 
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({}));
-    throw new Error(error.message || "Failed to fetch");
-  }
-
-  return res.json();
-};
+  return parsed.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
 
 export default function StudentAccessManagement() {
   const router = useRouter();
@@ -50,9 +53,9 @@ export default function StudentAccessManagement() {
     error,
     isLoading,
     mutate,
-  } = useSWR(
+  } = useSWR<{ data?: ExamAccess[] }>(
     "/api/teacher/exam-access",
-    fetcher
+    apiFetcher
   );
 
   const examsWithAccess: ExamAccess[] =
@@ -143,18 +146,11 @@ export default function StudentAccessManagement() {
     ? filteredExams
     : examsWithAccess;
 
-  const getStatusCounts = (
-    students: Student[]
-  ) => ({
-    pending: students.filter(
-      (s) => s.status === "pending"
-    ).length,
-    approved: students.filter(
-      (s) => s.status === "approved"
-    ).length,
-    rejected: students.filter(
-      (s) => s.status === "rejected"
-    ).length,
+  const getStatusCounts = (students: Student[]) => ({
+    pending: students.filter((s) => s.status === "pending").length,
+    approved: students.filter((s) => s.status === "approved").length,
+    rejected: students.filter((s) => s.status === "rejected").length,
+    completed: students.filter((s) => s.status === "completed").length,
   });
 
   if (isLoading) {
@@ -264,10 +260,7 @@ export default function StudentAccessManagement() {
 
                       <div className="flex items-center gap-4 text-sm text-muted-foreground">
                         <span>
-                          Date:{" "}
-                          {
-                            exam.examDate
-                          }
+                          Date: {formatDate(exam.examDate)}
                         </span>
 
                         <span>
@@ -327,6 +320,13 @@ export default function StudentAccessManagement() {
                         Rejected
                       </span>
                     </div>
+
+                    <div className="flex items-center gap-2 px-3 py-2 bg-blue-100 text-blue-700 rounded-lg text-sm">
+                      <CheckCircle className="w-4 h-4" />
+                      <span>
+                        {counts.completed} Completed
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -362,11 +362,8 @@ export default function StudentAccessManagement() {
                                   </p>
 
                                   <p className="text-xs text-muted-foreground">
-                                    Requested
-                                    on:{" "}
-                                    {
-                                      student.requestDate
-                                    }
+                                    Requested on:{" "}
+                                    {formatDate(student.requestDate)}
                                   </p>
                                 </div>
 
@@ -422,6 +419,16 @@ export default function StudentAccessManagement() {
                                       <XCircle className="w-4 h-4" />
                                       <span>
                                         Rejected
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {student.status ===
+                                    "completed" && (
+                                    <div className="flex items-center gap-2 px-4 py-2 bg-blue-100 text-blue-700 rounded-lg">
+                                      <CheckCircle className="w-4 h-4" />
+                                      <span>
+                                        Completed
                                       </span>
                                     </div>
                                   )}

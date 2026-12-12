@@ -1,58 +1,68 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 
-import { authOptions } from "@/lib/auth";
+import { requireTeacher } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
+
+type EnrollmentStatus = "pending" | "approved" | "rejected" | "completed";
 
 export async function GET() {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const auth = await requireTeacher();
+    if (auth.error) {
+      return auth.error;
     }
 
-    if (session.user.role !== "teacher") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
+    const { teacher } = auth;
 
-    const teacher = await prisma.teacher.findUnique({
-      where: { email: session.user.email },
-      include: {
-        createdExams: {
-          include: {
+    const createdExams = await prisma.exam.findMany({
+      where: { createdById: teacher.id },
+      select: {
+        id: true,
+        title: true,
+        dueDate: true,
+        _count: {
+          select: {
             questions: true,
-            enrollments: {
-              include: { student: true },
-              orderBy: { enrolledAt: "desc" },
+          },
+        },
+        enrollments: {
+          select: {
+            status: true,
+            enrolledAt: true,
+            student: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+              },
             },
           },
-          orderBy: { createdAt: "desc" },
+          orderBy: { enrolledAt: "desc" },
         },
       },
+      orderBy: { createdAt: "desc" },
     });
 
-    if (!teacher) {
-      return NextResponse.json({ error: "Teacher not found" }, { status: 404 });
-    }
-
-    const payload = teacher.createdExams.map((exam) => ({
+    const payload = createdExams.map((exam) => ({
       _id: exam.id,
       examTitle: exam.title,
       examDate: exam.dueDate ? exam.dueDate.toISOString() : null,
-      totalQuestions: exam.questions?.length ?? 0,
+      totalQuestions: exam._count.questions,
       students: exam.enrollments.map((en) => ({
         _id: en.student.id,
         name: en.student.name,
         email: en.student.email,
         requestDate: en.enrolledAt.toISOString(),
-        status: (en.status as "pending" | "approved" | "rejected") ?? "pending",
+        status: (en.status as EnrollmentStatus) ?? "pending",
       })),
     }));
 
     return NextResponse.json({ data: payload });
   } catch (error) {
     console.error("Teacher exam access error:", error);
-    return NextResponse.json({ error: "Failed to load access requests" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to load access requests" },
+      { status: 500 }
+    );
   }
 }

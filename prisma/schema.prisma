@@ -54,6 +54,7 @@ model EnrolledExam {
   answers      Json?
   status       String    @default("pending") // "pending", "approved", "rejected", "completed"
   enrolledAt   DateTime  @default(now())
+  startedAt    DateTime?
   completedAt  DateTime?
 
   @@unique([studentId, examId])

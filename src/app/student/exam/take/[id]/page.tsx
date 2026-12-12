@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 
 import { apiDataFetcher } from "@/lib/fetcher";
+import { useExamSessionStore } from "@/stores/exam-session-store";
+import { useUiStore } from "@/stores/ui-store";
 
 interface Question {
   id: number;
@@ -31,8 +33,12 @@ interface Exam {
   canTake: boolean;
   alreadyCompleted?: boolean;
   completedAttemptId?: string | null;
+  startedAt?: string | null;
+  expiresAt?: string | null;
   questions: Question[];
 }
+
+const EMPTY_ANSWERS: Record<number, string> = {};
 
 export default function ExamTakingPage() {
   const router = useRouter();
@@ -40,15 +46,29 @@ export default function ExamTakingPage() {
 
   const examId = params.id as string;
 
-  const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [answers, setAnswers] = useState<Record<number, string>>({});
+  const attempt = useExamSessionStore((state) => state.attempts[examId]);
+  const initAttempt = useExamSessionStore((state) => state.initAttempt);
+  const syncStartedAt = useExamSessionStore((state) => state.syncStartedAt);
+  const setAnswer = useExamSessionStore((state) => state.setAnswer);
+  const setCurrentQuestion = useExamSessionStore(
+    (state) => state.setCurrentQuestion
+  );
+  const clearAttempt = useExamSessionStore((state) => state.clearAttempt);
+  const addToast = useUiStore((state) => state.addToast);
+
+  const answers = attempt?.answers ?? EMPTY_ANSWERS;
+  const rawQuestionIndex = attempt?.currentQuestion ?? 0;
+
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
-  const answersRef = useRef<Record<number, string>>({});
   const submittedRef = useRef(false);
+
+  useEffect(() => {
+    void useExamSessionStore.persist.rehydrate();
+  }, []);
 
   const { data: exam, error, isLoading } = useSWR<Exam>(
     examId ? `/api/exams/${examId}` : null,
@@ -69,6 +89,10 @@ export default function ExamTakingPage() {
     setSubmitError("");
     setShowSubmitConfirm(false);
 
+    const latestAnswers =
+      useExamSessionStore.getState().attempts[examId]?.answers ??
+      EMPTY_ANSWERS;
+
     try {
       const res = await fetch(`/api/exams/${examId}/submit`, {
         method: "POST",
@@ -76,7 +100,7 @@ export default function ExamTakingPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          answers: answersRef.current,
+          answers: latestAnswers,
         }),
       });
 
@@ -86,16 +110,25 @@ export default function ExamTakingPage() {
         throw new Error(result?.error || "Failed to submit exam");
       }
 
+      clearAttempt(examId);
+      addToast({
+        type: "success",
+        message: "Exam submitted successfully",
+      });
       router.push(`/student/exam/result/${result.attemptId}`);
     } catch (err) {
       submittedRef.current = false;
       setIsSubmitting(false);
-      setSubmitError(
-        err instanceof Error ? err.message : "Failed to submit exam"
-      );
+      const message =
+        err instanceof Error ? err.message : "Failed to submit exam";
+      setSubmitError(message);
+      addToast({
+        type: "error",
+        message,
+      });
       console.error(err);
     }
-  }, [examId, router]);
+  }, [addToast, clearAttempt, examId, router]);
 
   const canRunTimer = Boolean(
     exam?.canTake &&
@@ -107,41 +140,91 @@ export default function ExamTakingPage() {
   const totalSeconds = exam ? exam.duration * 60 : 0;
   const timeLeft = Math.max(0, totalSeconds - elapsedSeconds);
 
+  const handleSubmitRef = useRef(handleSubmit);
+  useEffect(() => {
+    handleSubmitRef.current = handleSubmit;
+  }, [handleSubmit]);
+
   useEffect(() => {
     if (!canRunTimer) {
       return;
     }
 
-    const startedAt = Date.now();
-    const timer = setInterval(() => {
-      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
-      setElapsedSeconds(elapsed);
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | undefined;
 
-      if (elapsed >= totalSeconds) {
-        clearInterval(timer);
+    async function startExamClock() {
+      let effectiveStartedAtMs: number;
+
+      try {
+        const res = await fetch(`/api/exams/${examId}/start`, {
+          method: "POST",
+        });
+
+        const payload = (await res.json().catch(() => null)) as {
+          startedAt?: string;
+          serverNow?: string;
+          error?: string;
+        } | null;
+
+        if (cancelled) return;
+
+        if (!res.ok) {
+          if (res.status === 403 || res.status === 409) {
+            addToast({
+              type: "error",
+              message: payload?.error || "Unable to start exam session",
+            });
+          }
+          effectiveStartedAtMs = initAttempt(examId);
+        } else if (payload?.startedAt && payload?.serverNow) {
+          const clockSkewMs = Date.parse(payload.serverNow) - Date.now();
+          effectiveStartedAtMs = Date.parse(payload.startedAt) - clockSkewMs;
+          syncStartedAt(examId, effectiveStartedAtMs);
+        } else {
+          effectiveStartedAtMs = initAttempt(examId);
+        }
+      } catch {
+        if (cancelled) return;
+        effectiveStartedAtMs = initAttempt(examId);
       }
-    }, 1000);
 
-    return () => clearInterval(timer);
-  }, [canRunTimer, totalSeconds]);
+      if (cancelled) return;
 
-  useEffect(() => {
-    if (canRunTimer && timeLeft === 0) {
-      void handleSubmit();
+      const updateTick = () => {
+        const elapsed = Math.floor(
+          (Date.now() - effectiveStartedAtMs) / 1000
+        );
+        setElapsedSeconds(elapsed);
+
+        if (elapsed >= totalSeconds) {
+          if (timer) clearInterval(timer);
+          void handleSubmitRef.current();
+        }
+      };
+
+      updateTick();
+      timer = setInterval(updateTick, 1000);
     }
-  }, [canRunTimer, timeLeft, handleSubmit]);
+
+    void startExamClock();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearInterval(timer);
+    };
+  }, [addToast, canRunTimer, examId, initAttempt, syncStartedAt, totalSeconds]);
+
+  const currentQuestion =
+    exam && exam.questions.length > 0
+      ? Math.min(rawQuestionIndex, exam.questions.length - 1)
+      : 0;
 
   const handleAnswerSelect = (answer: string) => {
     if (!exam || exam.questions.length === 0) return;
 
     const questionId = exam.questions[currentQuestion].id;
-    const nextAnswers = {
-      ...answers,
-      [questionId]: answer,
-    };
-
-    answersRef.current = nextAnswers;
-    setAnswers(nextAnswers);
+    setAnswer(examId, questionId, answer);
   };
 
   if (isLoading) {
@@ -316,7 +399,7 @@ export default function ExamTakingPage() {
           <button
             type="button"
             onClick={() =>
-              setCurrentQuestion((prev) => Math.max(0, prev - 1))
+              setCurrentQuestion(examId, Math.max(0, currentQuestion - 1))
             }
             disabled={currentQuestion === 0}
             className="flex items-center gap-2 px-6 py-3 bg-card border border-border rounded-lg hover:bg-accent disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
@@ -338,7 +421,7 @@ export default function ExamTakingPage() {
           ) : (
             <button
               type="button"
-              onClick={() => setCurrentQuestion((prev) => prev + 1)}
+              onClick={() => setCurrentQuestion(examId, currentQuestion + 1)}
               className="flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity"
             >
               Next
@@ -356,7 +439,7 @@ export default function ExamTakingPage() {
               <button
                 key={q.id}
                 type="button"
-                onClick={() => setCurrentQuestion(index)}
+                onClick={() => setCurrentQuestion(examId, index)}
                 className={`aspect-square rounded-lg border-2 transition-all ${
                   currentQuestion === index
                     ? "border-primary bg-primary text-primary-foreground"

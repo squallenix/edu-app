@@ -19,6 +19,7 @@ import type {
   AdminMaterialDto,
   AdminUserDto,
 } from "@/lib/dashboard-queries";
+import { useUiStore } from "@/stores/ui-store";
 
 type Tab = "users" | "exams" | "materials";
 type ExamStatus = AdminExamDto["status"];
@@ -41,6 +42,7 @@ export default function AdminDashboardClient({
   initialDashboard: AdminDashboardData;
   initialMaterials: AdminMaterialDto[];
 }) {
+  const addToast = useUiStore((state) => state.addToast);
   const [activeTab, setActiveTab] = useState<Tab>("users");
   const [errorMessage, setErrorMessage] = useState("");
   const [togglingExamId, setTogglingExamId] = useState<string | null>(null);
@@ -69,8 +71,10 @@ export default function AdminDashboardClient({
         throw new Error("Failed to delete user");
       }
       setUsers((prev) => prev.filter((u) => u.id !== id));
+      addToast({ type: "success", message: "User deleted" });
     } catch {
       setErrorMessage("Failed to delete user");
+      addToast({ type: "error", message: "Failed to delete user" });
     }
   }
 
@@ -87,8 +91,10 @@ export default function AdminDashboardClient({
         throw new Error("Failed to delete exam");
       }
       setExams((prev) => prev.filter((e) => e.id !== id));
+      addToast({ type: "success", message: "Exam deleted" });
     } catch {
       setErrorMessage("Failed to delete exam");
+      addToast({ type: "error", message: "Failed to delete exam" });
     }
   }
 
@@ -113,12 +119,19 @@ export default function AdminDashboardClient({
             : exam
         )
       );
+      addToast({
+        type: "success",
+        message: `Exam ${
+          data.exam.status === "PUBLISHED" ? "published" : "closed"
+        }`,
+      });
     } catch (error) {
-      setErrorMessage(
+      const message =
         error instanceof Error
           ? error.message
-          : "Failed to update exam status"
-      );
+          : "Failed to update exam status";
+      setErrorMessage(message);
+      addToast({ type: "error", message });
     } finally {
       setTogglingExamId(null);
     }
@@ -138,8 +151,10 @@ export default function AdminDashboardClient({
         throw new Error("Failed to delete material");
       }
       setMaterials((prev) => prev.filter((m) => m.id !== id));
+      addToast({ type: "success", message: "Material deleted" });
     } catch {
       setErrorMessage("Failed to delete material");
+      addToast({ type: "error", message: "Failed to delete material" });
     }
   }
 
@@ -172,10 +187,12 @@ export default function AdminDashboardClient({
         fileUrl: "",
       });
       setShowAddMaterial(false);
+      addToast({ type: "success", message: "Study material added" });
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to add material"
-      );
+      const message =
+        error instanceof Error ? error.message : "Failed to add material";
+      setErrorMessage(message);
+      addToast({ type: "error", message });
     }
   }
 

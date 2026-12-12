@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { ExamStatus } from "@/generated/prisma/enums";
 import { requireStudent } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export async function POST(
   _req: Request,
@@ -16,6 +17,14 @@ export async function POST(
 
     const { student } = auth;
     const { id: examId } = await params;
+
+    const rl = await checkRateLimit(`exam-access:${student.id}`, {
+      limit: 30,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitResponse(rl.resetAt);
+    }
 
     const exam = await prisma.exam.findUnique({
       where: { id: examId },

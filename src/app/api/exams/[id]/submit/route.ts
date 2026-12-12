@@ -4,7 +4,10 @@ import { ExamStatus } from "@/generated/prisma/enums";
 import { isPrismaErrorCode, requireStudent } from "@/lib/auth-guards";
 import { SYSTEM_TEACHER_EMAIL } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { submitExamSchema } from "@/validation/exam.validation";
+
+const SUBMIT_GRACE_MS = 30_000;
 
 export async function POST(
   req: Request,
@@ -18,6 +21,14 @@ export async function POST(
 
     const { student } = auth;
     const { id: examId } = await params;
+
+    const rl = await checkRateLimit(`exam-submit:${student.id}:${examId}`, {
+      limit: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitResponse(rl.resetAt);
+    }
 
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
@@ -47,6 +58,7 @@ export async function POST(
         title: true,
         status: true,
         dueDate: true,
+        duration: true,
         createdBy: {
           select: {
             email: true,
@@ -106,6 +118,27 @@ export async function POST(
         { error: "Exam access not approved" },
         { status: 403 }
       );
+    }
+
+    if (exam.duration && exam.duration > 0) {
+      if (!existing?.startedAt) {
+        return NextResponse.json(
+          { error: "Exam session has not been started" },
+          { status: 400 }
+        );
+      }
+
+      const deadlineMs =
+        existing.startedAt.getTime() +
+        exam.duration * 60_000 +
+        SUBMIT_GRACE_MS;
+
+      if (Date.now() > deadlineMs) {
+        return NextResponse.json(
+          { error: "Exam time limit exceeded" },
+          { status: 403 }
+        );
+      }
     }
 
     let correct = 0;

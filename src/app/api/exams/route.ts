@@ -5,7 +5,9 @@ import { NextResponse } from "next/server";
 import { ExamStatus } from "@/generated/prisma/enums";
 import { requireSession } from "@/lib/auth-guards";
 import { SYSTEM_TEACHER_EMAIL, normalizeEmail } from "@/lib/constants";
+import { buildPaginationMeta, parsePagination } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { createExamPayloadSchema } from "@/validation/exam.validation";
 
 async function getSystemTeacherId() {
@@ -53,6 +55,17 @@ export async function POST(req: Request) {
     }
 
     const { session } = auth;
+    const rateLimitKey = `exam-create:${
+      session.user.id ?? session.user.email
+    }`;
+    const rl = await checkRateLimit(rateLimitKey, {
+      limit: 20,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitResponse(rl.resetAt);
+    }
+
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(
@@ -146,7 +159,7 @@ export async function POST(req: Request) {
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const auth = await requireSession();
     if (auth.error) {
@@ -154,31 +167,56 @@ export async function GET() {
     }
 
     const { session } = auth;
-
-    const exams = await prisma.exam.findMany({
-      where: {
-        status: ExamStatus.PUBLISHED,
-      },
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        duration: true,
-        dueDate: true,
-        createdBy: {
-          select: {
-            name: true,
-            email: true,
-          },
-        },
-        _count: {
-          select: {
-            questions: true,
-          },
-        },
-      },
-      orderBy: { createdAt: "desc" },
+    const { page, limit, skip } = parsePagination(req.url, {
+      limit: 50,
+      maxLimit: 100,
     });
+
+    const search = new URL(req.url).searchParams.get("search")?.trim();
+    const where = {
+      status: ExamStatus.PUBLISHED,
+      ...(search
+        ? {
+            OR: [
+              { title: { contains: search, mode: "insensitive" as const } },
+              {
+                description: {
+                  contains: search,
+                  mode: "insensitive" as const,
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const [exams, total] = await Promise.all([
+      prisma.exam.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          duration: true,
+          dueDate: true,
+          createdBy: {
+            select: {
+              name: true,
+              email: true,
+            },
+          },
+          _count: {
+            select: {
+              questions: true,
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.exam.count({ where }),
+    ]);
 
     const enrollmentByExamId = new Map<string, string>();
 
@@ -190,7 +228,10 @@ export async function GET() {
 
       if (student) {
         const enrollments = await prisma.enrolledExam.findMany({
-          where: { studentId: student.id },
+          where: {
+            studentId: student.id,
+            examId: { in: exams.map((e) => e.id) },
+          },
           select: { examId: true, status: true },
         });
 
@@ -223,7 +264,10 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ data: payload });
+    return NextResponse.json({
+      data: payload,
+      pagination: buildPaginationMeta(total, page, limit),
+    });
   } catch (error) {
     console.error("Fetch exams error:", error);
 

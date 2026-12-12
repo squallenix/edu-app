@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
@@ -10,105 +10,60 @@ import {
   BookOpen,
   Calendar,
   Clock,
+  RotateCcw,
 } from "lucide-react";
 
-import { ExamData, Question } from "@/types/exam";
+import {
+  useExamDraftStore,
+  type ExamBuilderRole,
+} from "@/stores/exam-draft-store";
+import { useUiStore } from "@/stores/ui-store";
+import type { ExamData } from "@/types/exam";
 
 interface ExamCreationProps {
-  role: "admin" | "teacher";
+  role: ExamBuilderRole;
 }
 
 export default function ExamCreation({ role }: ExamCreationProps) {
   const router = useRouter();
-  const nextQuestionIdRef = useRef(2);
 
-  const [examTitle, setExamTitle] = useState("");
-  const [duration, setDuration] = useState(30);
-  const [availableDate, setAvailableDate] = useState("");
-  const [availableTime, setAvailableTime] = useState("");
+  const draft = useExamDraftStore((state) => state.drafts[role]);
+  const setDraftField = useExamDraftStore((state) => state.setDraftField);
+  const addQuestion = useExamDraftStore((state) => state.addQuestion);
+  const removeQuestion = useExamDraftStore((state) => state.removeQuestion);
+  const updateQuestion = useExamDraftStore((state) => state.updateQuestion);
+  const updateOption = useExamDraftStore((state) => state.updateOption);
+  const resetDraft = useExamDraftStore((state) => state.resetDraft);
+  const addToast = useUiStore((state) => state.addToast);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const [questions, setQuestions] = useState<Question[]>([
-    {
-      id: 1,
-      question: "",
-      options: ["", "", "", ""],
-      correctAnswer: 0,
-    },
-  ]);
-
-  const addQuestion = () => {
-    const nextId = nextQuestionIdRef.current++;
-    setQuestions((prev) => [
-      ...prev,
-      {
-        id: nextId,
-        question: "",
-        options: ["", "", "", ""],
-        correctAnswer: 0,
-      },
-    ]);
-  };
-
-  const removeQuestion = (id: number) => {
-    if (questions.length <= 1) return;
-
-    setQuestions((prev) => prev.filter((q) => q.id !== id));
-  };
-
-  const updateQuestion = <Field extends keyof Question>(
-    id: number,
-    field: Field,
-    value: Question[Field]
-  ) => {
-    setQuestions((prev) =>
-      prev.map((q) => (q.id === id ? { ...q, [field]: value } : q))
-    );
-  };
-
-  const updateOption = (
-    questionId: number,
-    optionIndex: number,
-    value: string
-  ) => {
-    setQuestions((prev) =>
-      prev.map((q) => {
-        if (q.id !== questionId) return q;
-
-        const options = [...q.options];
-        options[optionIndex] = value;
-
-        return {
-          ...q,
-          options,
-        };
-      })
-    );
-  };
+  useEffect(() => {
+    void useExamDraftStore.persist.rehydrate();
+  }, []);
 
   const handleSave = async () => {
     if (isSubmitting) return;
 
-    if (!examTitle.trim()) {
+    if (!draft.title.trim()) {
       setErrorMessage("Please enter an exam title");
       return;
     }
 
-    if (!Number.isFinite(duration) || duration <= 0) {
+    if (!Number.isFinite(draft.duration) || draft.duration <= 0) {
       setErrorMessage("Please enter a valid positive exam duration");
       return;
     }
 
-    if (!availableDate || !availableTime) {
+    if (!draft.availableDate || !draft.availableTime) {
       setErrorMessage("Please choose when students can take this exam");
       return;
     }
 
     if (
-      questions.some(
-        (q) =>
-          !q.question.trim() || q.options.some((opt) => !opt.trim())
+      draft.questions.some(
+        (q) => !q.question.trim() || q.options.some((opt) => !opt.trim())
       )
     ) {
       setErrorMessage("Please complete all questions and options");
@@ -116,11 +71,11 @@ export default function ExamCreation({ role }: ExamCreationProps) {
     }
 
     const examData: ExamData = {
-      title: examTitle.trim(),
-      duration: Math.floor(duration),
-      availableDate,
-      availableTime,
-      questions,
+      title: draft.title.trim(),
+      duration: Math.floor(draft.duration),
+      availableDate: draft.availableDate,
+      availableTime: draft.availableTime,
+      questions: draft.questions,
     };
 
     try {
@@ -140,13 +95,22 @@ export default function ExamCreation({ role }: ExamCreationProps) {
         throw new Error(payload?.error || "Failed to create exam");
       }
 
+      resetDraft(role);
+      addToast({
+        type: "success",
+        message: "Exam created successfully",
+      });
       router.push(`/${role}/dashboard`);
       router.refresh();
     } catch (error) {
       console.error(error);
-      setErrorMessage(
-        error instanceof Error ? error.message : "Failed to create exam"
-      );
+      const message =
+        error instanceof Error ? error.message : "Failed to create exam";
+      setErrorMessage(message);
+      addToast({
+        type: "error",
+        message,
+      });
       setIsSubmitting(false);
     }
   };
@@ -155,7 +119,7 @@ export default function ExamCreation({ role }: ExamCreationProps) {
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
       <div className="max-w-5xl mx-auto py-8">
         {/* Header */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center justify-between mb-6 gap-3">
           <button
             type="button"
             onClick={() => router.back()}
@@ -165,15 +129,34 @@ export default function ExamCreation({ role }: ExamCreationProps) {
             Back
           </button>
 
-          <button
-            type="button"
-            disabled={isSubmitting}
-            onClick={() => void handleSave()}
-            className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg disabled:opacity-50"
-          >
-            <Save className="w-5 h-5" />
-            {isSubmitting ? "Saving..." : "Save Exam"}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                resetDraft(role);
+                setErrorMessage("");
+                addToast({
+                  type: "info",
+                  message: "Exam draft cleared",
+                });
+              }}
+              className="flex items-center gap-2 px-4 py-3 border bg-white text-gray-700 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Reset Draft
+            </button>
+
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleSave()}
+              className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg disabled:opacity-50"
+            >
+              <Save className="w-5 h-5" />
+              {isSubmitting ? "Saving..." : "Save Exam"}
+            </button>
+          </div>
         </div>
 
         {errorMessage && (
@@ -196,7 +179,7 @@ export default function ExamCreation({ role }: ExamCreationProps) {
               <h1 className="text-2xl font-bold">Create New Exam</h1>
 
               <p className="text-gray-500">
-                Add questions and configure the exam
+                Add questions and configure the exam (auto-saved as draft)
               </p>
             </div>
           </div>
@@ -208,8 +191,10 @@ export default function ExamCreation({ role }: ExamCreationProps) {
               </span>
 
               <input
-                value={examTitle}
-                onChange={(e) => setExamTitle(e.target.value)}
+                value={draft.title}
+                onChange={(e) =>
+                  setDraftField(role, "title", e.target.value)
+                }
                 placeholder="Exam Title"
                 className="w-full border rounded-lg p-3"
               />
@@ -222,8 +207,10 @@ export default function ExamCreation({ role }: ExamCreationProps) {
 
               <input
                 type="number"
-                value={duration}
-                onChange={(e) => setDuration(Number(e.target.value))}
+                value={draft.duration}
+                onChange={(e) =>
+                  setDraftField(role, "duration", Number(e.target.value))
+                }
                 min={1}
                 aria-label="Duration in minutes"
                 placeholder="Duration in minutes"
@@ -241,8 +228,10 @@ export default function ExamCreation({ role }: ExamCreationProps) {
 
               <input
                 type="date"
-                value={availableDate}
-                onChange={(e) => setAvailableDate(e.target.value)}
+                value={draft.availableDate}
+                onChange={(e) =>
+                  setDraftField(role, "availableDate", e.target.value)
+                }
                 className="w-full border rounded-lg p-3 outline-none"
               />
             </label>
@@ -255,33 +244,35 @@ export default function ExamCreation({ role }: ExamCreationProps) {
 
               <input
                 type="time"
-                value={availableTime}
-                onChange={(e) => setAvailableTime(e.target.value)}
+                value={draft.availableTime}
+                onChange={(e) =>
+                  setDraftField(role, "availableTime", e.target.value)
+                }
                 className="w-full border rounded-lg p-3 outline-none"
               />
             </label>
           </div>
 
           <div className="mt-4 p-4 bg-gray-50 rounded-lg text-sm text-gray-700">
-            <p>Total Questions: {questions.length}</p>
+            <p>Total Questions: {draft.questions.length}</p>
             <p>
-              Scoring: 1 point per question ({questions.length} pts total)
+              Scoring: 1 point per question ({draft.questions.length} pts total)
             </p>
           </div>
         </div>
 
         {/* Questions */}
         <div className="space-y-5">
-          {questions.map((q, index) => (
+          {draft.questions.map((q, index) => (
             <div key={q.id} className="bg-white rounded-xl p-6 shadow">
               <div className="flex justify-between items-center mb-4">
                 <h2 className="font-semibold">Question {index + 1}</h2>
 
-                {questions.length > 1 && (
+                {draft.questions.length > 1 && (
                   <button
                     type="button"
                     aria-label={`Remove question ${index + 1}`}
-                    onClick={() => removeQuestion(q.id)}
+                    onClick={() => removeQuestion(role, q.id)}
                   >
                     <Trash2 className="w-5 h-5 text-red-500" />
                   </button>
@@ -291,7 +282,7 @@ export default function ExamCreation({ role }: ExamCreationProps) {
               <textarea
                 value={q.question}
                 onChange={(e) =>
-                  updateQuestion(q.id, "question", e.target.value)
+                  updateQuestion(role, q.id, "question", e.target.value)
                 }
                 placeholder="Question"
                 className="w-full border rounded-lg p-3 mb-4"
@@ -305,14 +296,14 @@ export default function ExamCreation({ role }: ExamCreationProps) {
                     aria-label={`Mark option ${optIndex + 1} as correct`}
                     checked={q.correctAnswer === optIndex}
                     onChange={() =>
-                      updateQuestion(q.id, "correctAnswer", optIndex)
+                      updateQuestion(role, q.id, "correctAnswer", optIndex)
                     }
                   />
 
                   <input
                     value={option}
                     onChange={(e) =>
-                      updateOption(q.id, optIndex, e.target.value)
+                      updateOption(role, q.id, optIndex, e.target.value)
                     }
                     placeholder={`Option ${optIndex + 1}`}
                     className="flex-1 border rounded-lg p-3"
@@ -325,7 +316,7 @@ export default function ExamCreation({ role }: ExamCreationProps) {
 
         <button
           type="button"
-          onClick={addQuestion}
+          onClick={() => addQuestion(role)}
           className="mt-6 w-full border-2 border-dashed rounded-xl p-4 flex justify-center items-center gap-2"
         >
           <Plus className="w-5 h-5" />

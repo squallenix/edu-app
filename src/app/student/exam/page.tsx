@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { apiDataFetcher } from "@/lib/fetcher";
+import { useUiStore } from "@/stores/ui-store";
 
 interface Exam {
   _id: string;
@@ -31,6 +32,7 @@ interface Exam {
 
 export default function ExamSearchPage() {
   const router = useRouter();
+  const addToast = useUiStore((state) => state.addToast);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [requestingIds, setRequestingIds] = useState<string[]>([]);
@@ -97,8 +99,10 @@ export default function ExamSearchPage() {
       }
 
       mutate();
+      addToast({ type: "success", message: "Access request submitted" });
     } catch (error) {
       console.error(error);
+      addToast({ type: "error", message: "Failed to request access" });
     } finally {
       setRequestingIds((prev) =>
         prev.filter((id) => id !== examId)

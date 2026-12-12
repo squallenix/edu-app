@@ -1,4 +1,5 @@
 import { ExamStatus } from "@/generated/prisma/enums";
+import { buildPaginationMeta, type PaginationMeta } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
 
 export interface StudentUpcomingExamDto {
@@ -82,6 +83,10 @@ export interface AdminDashboardData {
   };
   users: AdminUserDto[];
   exams: AdminExamDto[];
+  pagination: {
+    users: PaginationMeta;
+    exams: PaginationMeta;
+  };
 }
 
 export interface StudentMaterialDto {
@@ -288,8 +293,25 @@ export async function getTeacherDashboardData(teacher: {
   };
 }
 
-export async function getAdminDashboardData(): Promise<AdminDashboardData> {
-  const [recentStudents, recentTeachers, recentExams] = await Promise.all([
+export async function getAdminDashboardData(options?: {
+  page?: number;
+  limit?: number;
+}): Promise<AdminDashboardData> {
+  const page = Math.max(1, options?.page ?? 1);
+  const limit = Math.min(100, Math.max(1, options?.limit ?? 50));
+  const skip = (page - 1) * limit;
+
+  const [
+    studentTotal,
+    teacherTotal,
+    examTotal,
+    recentStudents,
+    recentTeachers,
+    recentExams,
+  ] = await Promise.all([
+    prisma.student.count(),
+    prisma.teacher.count(),
+    prisma.exam.count(),
     prisma.student.findMany({
       select: {
         id: true,
@@ -298,6 +320,8 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
         createdAt: true,
       },
       orderBy: { createdAt: "desc" },
+      skip,
+      take: limit,
     }),
     prisma.teacher.findMany({
       select: {
@@ -307,6 +331,8 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
         createdAt: true,
       },
       orderBy: { createdAt: "desc" },
+      skip,
+      take: limit,
     }),
     prisma.exam.findMany({
       select: {
@@ -324,6 +350,8 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
         },
       },
       orderBy: { createdAt: "desc" },
+      skip,
+      take: limit,
     }),
   ]);
 
@@ -360,34 +388,69 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
 
   return {
     stats: {
-      totalUsers: recentStudents.length + recentTeachers.length,
-      students: recentStudents.length,
-      teachers: recentTeachers.length,
-      totalExams: exams.length,
+      totalUsers: studentTotal + teacherTotal,
+      students: studentTotal,
+      teachers: teacherTotal,
+      totalExams: examTotal,
     },
     users,
     exams,
+    pagination: {
+      users: buildPaginationMeta(studentTotal + teacherTotal, page, limit),
+      exams: buildPaginationMeta(examTotal, page, limit),
+    },
+  };
+}
+
+export async function getPaginatedStudyMaterials(options?: {
+  page?: number;
+  limit?: number;
+  subject?: string;
+}): Promise<{ materials: StudentMaterialDto[]; pagination: PaginationMeta }> {
+  const page = Math.max(1, options?.page ?? 1);
+  const limit = Math.min(100, Math.max(1, options?.limit ?? 50));
+  const skip = (page - 1) * limit;
+  const subject = options?.subject?.trim();
+
+  const where = subject
+    ? { subject: { equals: subject, mode: "insensitive" as const } }
+    : {};
+
+  const [materials, total] = await Promise.all([
+    prisma.studyMaterial.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      skip,
+      take: limit,
+    }),
+    prisma.studyMaterial.count({ where }),
+  ]);
+
+  return {
+    materials: materials.map((m) => ({
+      _id: m.id,
+      title: m.title,
+      subject: m.subject,
+      type: m.type,
+      uploadDate: m.createdAt.toISOString(),
+      fileUrl: m.fileUrl,
+    })),
+    pagination: buildPaginationMeta(total, page, limit),
   };
 }
 
 export async function getStudyMaterialsList(): Promise<StudentMaterialDto[]> {
-  const materials = await prisma.studyMaterial.findMany({
-    orderBy: { createdAt: "desc" },
+  const { materials } = await getPaginatedStudyMaterials({
+    page: 1,
+    limit: 100,
   });
-
-  return materials.map((m) => ({
-    _id: m.id,
-    title: m.title,
-    subject: m.subject,
-    type: m.type,
-    uploadDate: m.createdAt.toISOString(),
-    fileUrl: m.fileUrl,
-  }));
+  return materials;
 }
 
 export async function getAdminMaterialsList(): Promise<AdminMaterialDto[]> {
   const materials = await prisma.studyMaterial.findMany({
     orderBy: { createdAt: "desc" },
+    take: 100,
   });
 
   return materials.map((m) => ({

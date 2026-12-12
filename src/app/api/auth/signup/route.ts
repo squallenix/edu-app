@@ -3,10 +3,22 @@ import bcrypt from "bcrypt";
 
 import { SYSTEM_TEACHER_EMAIL } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
+import {
+  checkRateLimit,
+  getClientIp,
+  rateLimitResponse,
+} from "@/lib/rate-limit";
 import { signupSchema } from "@/validation/auth.validation";
 
 export async function POST(request: Request) {
   try {
+    const rl = await checkRateLimit(`signup:${getClientIp(request)}`, {
+      limit: 10,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitResponse(rl.resetAt);
+    }
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(

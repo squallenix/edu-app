@@ -21,6 +21,7 @@ import type {
   TeacherExamDto,
 } from "@/lib/dashboard-queries";
 import { apiFetcher } from "@/lib/fetcher";
+import { useUiStore } from "@/stores/ui-store";
 
 const getStatusBadge = (status: TeacherExamDto["status"]) => {
   switch (status) {
@@ -51,6 +52,7 @@ export default function TeacherDashboardClient({
 }: {
   initialData: TeacherDashboardData;
 }) {
+  const addToast = useUiStore((state) => state.addToast);
   const [togglingExamId, setTogglingExamId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
 
@@ -133,10 +135,17 @@ export default function TeacherDashboardClient({
           revalidate: false,
         }
       );
+      addToast({
+        type: "success",
+        message: `Exam ${
+          nextStatus === "PUBLISHED" ? "published" : "closed"
+        }`,
+      });
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Failed to update exam status"
-      );
+      const message =
+        err instanceof Error ? err.message : "Failed to update exam status";
+      setActionError(message);
+      addToast({ type: "error", message });
     } finally {
       setTogglingExamId(null);
     }

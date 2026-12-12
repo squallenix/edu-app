@@ -1,23 +1,41 @@
 import { NextResponse } from "next/server";
 
 import { requireAdmin } from "@/lib/auth-guards";
+import { buildPaginationMeta, parsePagination } from "@/lib/pagination";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 import { createStudyMaterialSchema } from "@/validation/studyMaterial.validation";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const auth = await requireAdmin();
     if (auth.error) {
       return auth.error;
     }
 
-    const materials = await prisma.studyMaterial.findMany({
-      orderBy: {
-        createdAt: "desc",
-      },
+    const { page, limit, skip } = parsePagination(req.url, {
+      limit: 100,
+      maxLimit: 100,
     });
 
-    return NextResponse.json(materials);
+    const [materials, total] = await Promise.all([
+      prisma.studyMaterial.findMany({
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.studyMaterial.count(),
+    ]);
+
+    const meta = buildPaginationMeta(total, page, limit);
+
+    return NextResponse.json(materials, {
+      headers: {
+        "X-Total-Count": String(meta.total),
+        "X-Page": String(meta.page),
+        "X-Total-Pages": String(meta.totalPages),
+      },
+    });
   } catch (error) {
     console.error("Fetch admin materials error:", error);
     return NextResponse.json(
@@ -32,6 +50,14 @@ export async function POST(request: Request) {
     const auth = await requireAdmin();
     if (auth.error) {
       return auth.error;
+    }
+
+    const rl = await checkRateLimit(`material-create:${auth.admin.id}`, {
+      limit: 30,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) {
+      return rateLimitResponse(rl.resetAt);
     }
 
     const body = await request.json().catch(() => null);

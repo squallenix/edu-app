@@ -13,6 +13,7 @@ import {
 import { useRouter } from "next/navigation";
 
 import { apiFetcher } from "@/lib/fetcher";
+import { useUiStore } from "@/stores/ui-store";
 
 interface Student {
   _id: string;
@@ -45,6 +46,7 @@ function formatDate(value: string | null) {
 export default function StudentAccessManagement() {
   const router = useRouter();
 
+  const addToast = useUiStore((state) => state.addToast);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedExam, setSelectedExam] = useState<string | null>(null);
 
@@ -87,8 +89,10 @@ export default function StudentAccessManagement() {
       }
 
       mutate();
+      addToast({ type: "success", message: "Student access approved" });
     } catch (error) {
       console.error(error);
+      addToast({ type: "error", message: "Failed to approve request" });
     }
   };
 
@@ -118,8 +122,10 @@ export default function StudentAccessManagement() {
       }
 
       mutate();
+      addToast({ type: "info", message: "Student access rejected" });
     } catch (error) {
       console.error(error);
+      addToast({ type: "error", message: "Failed to reject request" });
     }
   };
 

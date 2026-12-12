@@ -2,15 +2,21 @@ import { NextResponse } from "next/server";
 
 import { requireAdmin } from "@/lib/auth-guards";
 import { getAdminDashboardData } from "@/lib/dashboard-queries";
+import { parsePagination } from "@/lib/pagination";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const auth = await requireAdmin();
     if (auth.error) {
       return auth.error;
     }
 
-    const data = await getAdminDashboardData();
+    const { page, limit } = parsePagination(req.url, {
+      limit: 50,
+      maxLimit: 100,
+    });
+
+    const data = await getAdminDashboardData({ page, limit });
     return NextResponse.json(data);
   } catch (error) {
     console.error("Admin dashboard error:", error);

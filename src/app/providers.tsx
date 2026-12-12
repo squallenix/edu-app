@@ -3,6 +3,7 @@
 import { SessionProvider } from "next-auth/react";
 import { SWRConfig } from "swr";
 
+import { Toaster } from "@/components/ui/toaster";
 import { apiFetcher } from "@/lib/fetcher";
 
 export default function Providers({
@@ -20,6 +21,7 @@ export default function Providers({
         }}
       >
         {children}
+        <Toaster />
       </SWRConfig>
     </SessionProvider>
   );

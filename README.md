@@ -49,7 +49,8 @@ Role-based online exam and study-material platform built with Next.js 16 (App Ro
 
 ### Vercel
 - Configured via `vercel.json` and `.github/workflows/deploy-vercel.yml`.
-- Set `DATABASE_URL`, `NEXTAUTH_SECRET`, and `NEXTAUTH_URL` in Vercel project environment variables.
+- Set `DATABASE_URL` (pooled connection string, e.g. Neon/Supabase Transaction Pooler), `DIRECT_URL` (unpooled URL for Prisma migrations), `NEXTAUTH_SECRET`, and `NEXTAUTH_URL` in Vercel project environment variables.
+- Optionally set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for distributed multi-instance rate limiting (falls back automatically to in-memory rate limiting when unset).
 - For GitHub Actions production deploys on `main`, configure `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, and `DATABASE_URL` repository secrets.
 
 ### Docker

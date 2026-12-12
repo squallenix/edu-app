@@ -105,6 +105,7 @@ export async function GET(
           select: {
             id: true,
             status: true,
+            startedAt: true,
           },
         })
       : null;
@@ -137,6 +138,11 @@ export async function GET(
 
     const questionCount = exam.questions.length;
     const totalMarks = questionCount;
+    const startedAt = enrollment?.startedAt ?? null;
+    const expiresAt =
+      startedAt && exam.duration && exam.duration > 0
+        ? new Date(startedAt.getTime() + exam.duration * 60_000).toISOString()
+        : null;
 
     return NextResponse.json({
       data: {
@@ -147,6 +153,8 @@ export async function GET(
         canTake,
         alreadyCompleted,
         completedAttemptId: alreadyCompleted ? enrollment!.id : null,
+        startedAt: startedAt ? startedAt.toISOString() : null,
+        expiresAt,
         totalMarks,
         questionCount,
         questions,

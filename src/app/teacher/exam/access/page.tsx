@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import {
   ChevronLeft,
   Users,
@@ -45,6 +45,7 @@ function formatDate(value: string | null) {
 
 export default function StudentAccessManagement() {
   const router = useRouter();
+  const { mutate: globalMutate } = useSWRConfig();
 
   const addToast = useUiStore((state) => state.addToast);
   const [searchQuery, setSearchQuery] = useState("");
@@ -89,6 +90,7 @@ export default function StudentAccessManagement() {
       }
 
       mutate();
+      void globalMutate("/api/teacher/dashboard");
       addToast({ type: "success", message: "Student access approved" });
     } catch (error) {
       console.error(error);
@@ -122,6 +124,7 @@ export default function StudentAccessManagement() {
       }
 
       mutate();
+      void globalMutate("/api/teacher/dashboard");
       addToast({ type: "info", message: "Student access rejected" });
     } catch (error) {
       console.error(error);

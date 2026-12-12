@@ -6,7 +6,7 @@ import {
   useCallback,
   useRef,
 } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { useParams, useRouter } from "next/navigation";
 import {
   Clock,
@@ -43,6 +43,7 @@ const EMPTY_ANSWERS: Record<number, string> = {};
 export default function ExamTakingPage() {
   const router = useRouter();
   const params = useParams();
+  const { mutate } = useSWRConfig();
 
   const examId = params.id as string;
 
@@ -111,6 +112,9 @@ export default function ExamTakingPage() {
       }
 
       clearAttempt(examId);
+      void mutate(`/api/exams/${examId}`);
+      void mutate("/api/exams");
+      void mutate("/api/student/dashboard");
       addToast({
         type: "success",
         message: "Exam submitted successfully",
@@ -128,7 +132,7 @@ export default function ExamTakingPage() {
       });
       console.error(err);
     }
-  }, [addToast, clearAttempt, examId, router]);
+  }, [addToast, clearAttempt, examId, mutate, router]);
 
   const canRunTimer = Boolean(
     exam?.canTake &&

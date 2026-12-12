@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSWRConfig } from "swr";
 import {
   ChevronLeft,
   Plus,
@@ -26,6 +27,7 @@ interface ExamCreationProps {
 
 export default function ExamCreation({ role }: ExamCreationProps) {
   const router = useRouter();
+  const { mutate } = useSWRConfig();
 
   const draft = useExamDraftStore((state) => state.drafts[role]);
   const setDraftField = useExamDraftStore((state) => state.setDraftField);
@@ -96,6 +98,10 @@ export default function ExamCreation({ role }: ExamCreationProps) {
       }
 
       resetDraft(role);
+      await mutate(
+        role === "teacher" ? "/api/teacher/dashboard" : "/api/admin/dashboard"
+      );
+      void mutate("/api/exams");
       addToast({
         type: "success",
         message: "Exam created successfully",

@@ -40,6 +40,8 @@ Role-based online exam and study-material platform built with Next.js 16 (App Ro
 - `npm run typecheck` — Run TypeScript (`tsc --noEmit`)
 - `npm run lint` — Run ESLint across the repository
 - `npm test` — Run Vitest unit tests
+- `npm run test:e2e:api` — Run API end-to-end suite (`tests/e2e-api.mjs`) against a running server + DB
+- `npm run test:e2e` — Run Playwright browser E2E suite (`e2e/edu-app.spec.ts`)
 - `npm run build` — Generate Prisma client and build Next.js for production
 - `npm run db:migrate:deploy` — Apply Prisma migrations in production
 - `npm run db:seed` — Run idempotent seed script (`prisma/seed.mjs`)
